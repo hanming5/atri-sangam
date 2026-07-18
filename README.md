@@ -76,7 +76,11 @@ python -m atri_sangam.dashboard.app --scenario time_walk   # http://localhost:80
    for each sentence from your serial port / gpsd — the factory is a pure
    transformer, so wiring it to any transport is a few lines.
 3. **Add NTP.** `SntpClient("pool.ntp.org")` + `NtpCollector` gives you a
-   network time channel; run several against different servers.
+   single network time channel. For spoof resistance, wire several clients
+   into a `MultiNtpCollector`: it agrees a Byzantine-tolerant consensus
+   offset (Marzullo interval intersection) and emits an `ntp_consensus_spread`
+   integrity channel so a minority of lying servers is both out-voted and
+   flagged.
 4. **Tune thresholds.** Defaults are sane for a consumer receiver with open
    sky; use the simulator to red-team your own settings:
    a `TimeWalk(rate_s_per_s=...)` you care about should alarm, `Clean()`
