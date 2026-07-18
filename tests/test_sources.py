@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 from datetime import datetime, timezone
 
 from atri_sangam.config import SiteConfig
@@ -34,3 +35,42 @@ class TestSimulatorSource:
         sim = NmeaSimulator(SITE, START, seed=1)
         src = SimulatorSource(sim, duration_s=1.0, scenario=Clean())
         assert isinstance(src, NmeaSource)
+
+
+class FakeSocket:
+    """Minimal socket double: records sent bytes, serves canned recv lines."""
+
+    def __init__(self, script: str):
+        self.sent: list[bytes] = []
+        self._fp = io.StringIO(script)
+
+    def sendall(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    def makefile(self, *_a, **_k):
+        return self._fp
+
+    def close(self) -> None:
+        self._fp.close()
+
+
+class TestGpsdSource:
+    def test_yields_only_nmea_lines_and_sends_watch(self):
+        from atri_sangam.runner.sources import GpsdSource
+
+        script = (
+            '{"class":"VERSION","release":"3.22"}\n'
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX\n"
+            '{"class":"TPV","mode":3}\n'
+            "$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX\n"
+        )
+        sock = FakeSocket(script)
+        src = GpsdSource(connect=lambda: sock)
+        lines = list(src.lines())
+        assert lines == [
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX",
+            "$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX",
+        ]
+        assert sock.sent, "must send a WATCH command"
+        assert b"WATCH" in sock.sent[0]
+        src.close()

@@ -10,6 +10,7 @@ Spec: ``openspec/specs/runner/spec.md``.
 
 from __future__ import annotations
 
+import socket
 from typing import Iterator, Protocol, runtime_checkable
 
 from ..simulators.nmea_sim import NmeaSimulator, Scenario
@@ -58,3 +59,54 @@ class SimulatorSource:
 
     def close(self) -> None:
         pass
+
+
+class GpsdSource:
+    """Read raw NMEA from a local gpsd over TCP (default 2947), stdlib only.
+
+    gpsd multiplexes JSON control objects and, when asked, NMEA sentences on
+    the same stream; we request NMEA and keep only the lines that start with
+    ``$``. Real-gpsd behaviour is a deployment concern — verify against a live
+    gpsd once; the unit test pins the framing and the watch handshake.
+
+    Args:
+        host, port: gpsd address.
+        connect: Injectable factory returning a connected socket (for tests).
+        timeout_s: Socket connect/read timeout.
+    """
+
+    _WATCH = b'?WATCH={"enable":true,"nmea":true}\n'
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 2947,
+        *,
+        connect=None,
+        timeout_s: float = 10.0,
+    ) -> None:
+        self._host = host
+        self._port = port
+        self._timeout = timeout_s
+        self._connect = connect or (
+            lambda: socket.create_connection((host, port), timeout=timeout_s)
+        )
+        self._sock = None
+        self._fp = None
+
+    def lines(self) -> Iterator[str]:
+        self._sock = self._connect()
+        self._sock.sendall(self._WATCH)
+        self._fp = self._sock.makefile("r", encoding="ascii", errors="replace")
+        for raw in self._fp:
+            line = raw.strip()
+            if line.startswith("$"):  # NMEA sentence; skip gpsd JSON control objects
+                yield line
+
+    def close(self) -> None:
+        for closer in (self._fp, self._sock):
+            try:
+                if closer is not None:
+                    closer.close()
+            except OSError:  # pragma: no cover - close failures are non-fatal
+                pass
