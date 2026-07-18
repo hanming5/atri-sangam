@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+import threading
 from datetime import datetime, timezone
 
 import pytest
@@ -14,7 +16,9 @@ from atri_sangam.exceptions import CollectorTimeout
 from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME, CH_HOLDOVER, Sample
 from atri_sangam.runner.config import RunnerConfig
 from atri_sangam.runner.monitor import Monitor
-from atri_sangam.simulators.nmea_sim import Clean, NmeaSimulator
+from atri_sangam.runner.sources import SimulatorSource
+from atri_sangam.simulators.nmea_sim import Clean, NmeaSimulator, TimeWalk
+from atri_sangam.storage.store import SqliteStore
 
 SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0, altitude_m=10.0)
 START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
@@ -114,3 +118,55 @@ class _FailingCollector:
 
     def collect(self):
         raise self._exc
+
+
+def _epoch_clock(start_ts: float, step: float = 1.0):
+    """Thread-safe monotonic clock aligned to the sim epoch: start, start+step, ...
+
+    Only the NMEA reader thread calls it during the drain (NTP disabled,
+    staleness idle over a large interval), so successive calls align local
+    arrival time with the simulator's true frame time — making residuals
+    meaningful and the assertions deterministic.
+    """
+    counter = itertools.count()
+    lock = threading.Lock()
+
+    def clock() -> float:
+        with lock:
+            return start_ts + step * next(counter)
+
+    return clock
+
+
+def _run_scenario(scenario):
+    store = SqliteStore(":memory:")
+    engine = DiscrepancyEngine(MonitorConfig(site=SITE), store=store)
+    sim = NmeaSimulator(SITE, START, seed=7)
+    source = SimulatorSource(sim, duration_s=60.0, scenario=scenario, rate_hz=1.0)
+    mon = Monitor(
+        engine=engine,
+        source=source,
+        gps_factory=GpsSampleFactory(SITE),
+        holdover=HoldoverModel(window=50),
+        ntp_collector=None,  # NMEA-only: keeps the epoch clock aligned
+        config=RunnerConfig(ntp_poll_s=999.0, staleness_check_s=999.0, join_timeout_s=2.0),
+        time_func=_epoch_clock(START.timestamp()),
+    )
+    mon.start()
+    assert mon.source_exhausted.wait(timeout=5.0), "source did not drain in time"
+    mon.stop()
+    return store
+
+
+class TestMonitorIntegration:
+    def test_clean_run_produces_samples_and_no_alarms(self):
+        store = _run_scenario(Clean())
+        assert len(store.samples(CH_GPS_TIME)) == 60
+        assert store.alarms() == []
+        store.close()
+
+    def test_time_walk_raises_gps_time_alarms(self):
+        store = _run_scenario(TimeWalk(rate_s_per_s=0.05, begin_at_s=0.0))
+        gps_time_alarms = [a for a in store.alarms() if a.channel == CH_GPS_TIME]
+        assert gps_time_alarms, "a growing time spoof must alarm on gps_time_offset"
+        store.close()
