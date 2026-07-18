@@ -82,11 +82,18 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db /var/lib/atri-sangam/
 # Direct serial (needs the [serial] extra):
 pip install -e .[serial]
 atri-sangam-run --source serial --serial-port /dev/ttyUSB0 --lat <LAT> --lon <LON>
+
+# Add an independent NTP time channel (opt-in). Two or more servers turn on
+# Byzantine consensus: a minority of lying servers is out-voted and flagged.
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
+    --ntp-server pool.ntp.org --ntp-server time.nist.gov --ntp-server time.cloudflare.com
 ```
 
-The monitor runs one thread per source/collector behind a single lock, polls
-NTP and updates holdover on a cadence, and persists samples + alarms to SQLite.
-A sample systemd unit is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
+The monitor runs one thread per source/collector behind a single lock, derives
+holdover from the GPS time offset, and persists samples + alarms to SQLite.
+**NTP is opt-in:** pass `--ntp-server HOST` (repeat it) to enable the network
+time channel — omit it entirely for an air-gapped site. A sample systemd unit
+is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
 
 ## Deploying at your own site
 

@@ -14,6 +14,8 @@ from datetime import datetime, timezone
 
 from ..collectors.gps import GpsSampleFactory
 from ..collectors.holdover import HoldoverModel
+from ..collectors.ntp import NtpCollector, SntpClient
+from ..collectors.ntp_consensus import MultiNtpCollector
 from ..config import MonitorConfig, SiteConfig
 from ..discrepancy.engine import DiscrepancyEngine
 from ..exceptions import ConfigError
@@ -48,7 +50,39 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--alt-m", type=float, default=0.0)
     p.add_argument("--ntp-poll-s", type=float, default=64.0)
     p.add_argument("--staleness-check-s", type=float, default=1.0)
+    p.add_argument(
+        "--ntp-server",
+        action="append",
+        metavar="HOST",
+        help="NTP server to poll; repeat it — two or more enables Byzantine "
+        "consensus (majority vote + disagreement channel). Omit to run without NTP.",
+    )
+    p.add_argument(
+        "--ntp-min-agreement",
+        type=int,
+        default=None,
+        help="consensus quorum (default: strict majority; only meaningful with >= 2 servers)",
+    )
     return p.parse_args(argv)
+
+
+def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
+    """Pick the NTP collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
+
+    Returns ``None`` (NTP disabled), an :class:`NtpCollector`, or a
+    :class:`MultiNtpCollector`. The runner's NTP step handles both the single
+    ``Sample`` and the ``list[Sample]`` return shapes.
+
+    Raises:
+        ConfigError: Propagated from ``MultiNtpCollector`` for an invalid quorum.
+    """
+    servers = servers or []
+    if not servers:
+        return None
+    clients = [SntpClient(host) for host in servers]
+    if len(clients) == 1:
+        return NtpCollector(clients[0])
+    return MultiNtpCollector(clients, min_agreement=min_agreement)
 
 
 def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
@@ -75,12 +109,14 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
     else:  # serial
         source = SerialSource(args.serial_port, baudrate=args.serial_baud)
 
+    ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
     config = RunnerConfig(ntp_poll_s=args.ntp_poll_s, staleness_check_s=args.staleness_check_s)
     monitor = Monitor(
         engine=engine,
         source=source,
         gps_factory=GpsSampleFactory(site),
         holdover=HoldoverModel(),
+        ntp_collector=ntp_collector,
         config=config,
     )
     return monitor, store
