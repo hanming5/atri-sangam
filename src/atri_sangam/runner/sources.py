@@ -13,6 +13,7 @@ from __future__ import annotations
 import socket
 from typing import Iterator, Protocol, runtime_checkable
 
+from ..exceptions import ConfigError
 from ..simulators.nmea_sim import NmeaSimulator, Scenario
 
 
@@ -110,3 +111,55 @@ class GpsdSource:
                     closer.close()
             except OSError:  # pragma: no cover - close failures are non-fatal
                 pass
+
+
+class SerialSource:
+    """Read NMEA from a serial port via ``pyserial`` (the ``[serial]`` extra).
+
+    ``pyserial`` is imported lazily so the stdlib-only core never depends on
+    it. The handle is opened blocking (no read timeout) so ``lines()`` waits
+    on the device; the Monitor stops this source by calling :meth:`close`,
+    which closes the port and makes ``readline()`` return ``b""``, ending the
+    generator.
+
+    Args:
+        port: Serial device path.
+        baudrate: Line rate.
+        open_serial: Injectable factory returning a serial-like handle
+            (``readline() -> bytes``, ``close()``) for tests.
+
+    Raises:
+        ConfigError: ``pyserial`` is not installed and no ``open_serial`` was
+            supplied.
+    """
+
+    def __init__(self, port: str, baudrate: int = 9600, *, open_serial=None) -> None:
+        self._port = port
+        self._baud = baudrate
+        self._open = open_serial
+        self._handle = None
+
+    def _open_handle(self):
+        if self._open is not None:
+            return self._open()
+        try:
+            import serial  # lazy: only when actually reading a real port
+        except ImportError as exc:
+            raise ConfigError(
+                "SerialSource requires the [serial] extra: pip install 'atri-sangam[serial]'"
+            ) from exc
+        return serial.Serial(self._port, self._baud, timeout=None)
+
+    def lines(self) -> Iterator[str]:
+        self._handle = self._open_handle()
+        for raw in iter(self._handle.readline, b""):
+            line = raw.decode("ascii", "replace").strip()
+            if line.startswith("$"):
+                yield line
+
+    def close(self) -> None:
+        try:
+            if self._handle is not None:
+                self._handle.close()
+        except OSError:  # pragma: no cover - close failures are non-fatal
+            pass

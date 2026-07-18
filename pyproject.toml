@@ -24,6 +24,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dashboard = ["dash>=2.14", "plotly>=5.18"]
+serial = ["pyserial>=3.5"]
 dev = ["pytest>=7.4", "pytest-cov>=4.1"]
 
 [project.scripts]
