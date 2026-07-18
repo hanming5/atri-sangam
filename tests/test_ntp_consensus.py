@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from atri_sangam.collectors.ntp_consensus import Interval, marzullo
+from atri_sangam.collectors.ntp import NtpResult
+from atri_sangam.collectors.ntp_consensus import Interval, MultiNtpCollector, marzullo
+from atri_sangam.exceptions import ConfigError, CollectorTimeout, NtpConsensusError, NtpQueryError
+from atri_sangam.models import CH_NTP_SPREAD, CH_NTP_TIME
 
 
 class TestMarzullo:
@@ -32,3 +35,72 @@ class TestMarzullo:
 
     def test_empty_returns_none(self):
         assert marzullo([], quorum=2) is None
+
+
+class FakeClient:
+    """SntpClient double: returns a preset NtpResult, or raises a preset error."""
+
+    def __init__(self, offset=None, delay=0.10, *, error=None, server="fake"):
+        self._offset = offset
+        self._delay = delay
+        self._error = error
+        self._server = server
+
+    def query(self) -> NtpResult:
+        if self._error is not None:
+            raise self._error
+        return NtpResult(offset_s=self._offset, delay_s=self._delay, server=self._server)
+
+
+class TestMultiNtpCollector:
+    def test_all_agree_emits_consensus_and_spread(self):
+        # Three servers straddle 5.0 s; ±0.05 s intervals share [4.97, 5.03].
+        clients = [FakeClient(5.0), FakeClient(5.02), FakeClient(4.98)]
+        c = MultiNtpCollector(clients, time_func=lambda: 1000.0)
+        consensus, spread = c.collect()
+        assert [consensus.channel, spread.channel] == [CH_NTP_TIME, CH_NTP_SPREAD]
+        assert consensus.value == pytest.approx(5.0, abs=1e-6)
+        assert consensus.timestamp == 1000.0
+        assert spread.value == pytest.approx(0.02, abs=1e-6)
+
+    def test_falseticker_excluded_and_spread_spikes(self):
+        clients = [FakeClient(5.0), FakeClient(5.02), FakeClient(4.98), FakeClient(60.0)]
+        c = MultiNtpCollector(clients, time_func=lambda: 1000.0)
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(5.0, abs=0.05)  # liar didn't move it
+        assert spread.value == pytest.approx(55.0, abs=0.1)     # liar shows on spread
+
+    def test_no_quorum_raises_and_emits_nothing(self):
+        clients = [FakeClient(1.0), FakeClient(50.0), FakeClient(100.0)]
+        c = MultiNtpCollector(clients)  # quorum = 2, but none agree
+        with pytest.raises(NtpConsensusError):
+            c.collect()
+
+    def test_too_few_responders_raises(self):
+        clients = [
+            FakeClient(5.0),
+            FakeClient(error=CollectorTimeout("down")),
+            FakeClient(error=CollectorTimeout("down")),
+        ]
+        c = MultiNtpCollector(clients)  # quorum = 2, only one responds
+        with pytest.raises(NtpConsensusError):
+            c.collect()
+
+    def test_failed_server_dropped_round_still_succeeds(self):
+        clients = [
+            FakeClient(5.0),
+            FakeClient(5.02),
+            FakeClient(error=NtpQueryError("bad packet")),
+        ]
+        c = MultiNtpCollector(clients, time_func=lambda: 7.0)  # quorum = 2
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(5.01, abs=0.05)
+        assert consensus.timestamp == 7.0
+
+    def test_requires_two_servers(self):
+        with pytest.raises(ConfigError):
+            MultiNtpCollector([FakeClient(5.0)])
+
+    def test_min_agreement_out_of_range(self):
+        with pytest.raises(ConfigError):
+            MultiNtpCollector([FakeClient(5.0), FakeClient(5.0)], min_agreement=3)
