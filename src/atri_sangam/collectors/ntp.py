@@ -115,6 +115,37 @@ class SntpClient:
             raise NtpQueryError(
                 f"short NTP response from {self._server}: {len(data)} bytes"
             )
+
+        # Anti-spoofing validation (RFC 4330). This channel exists to detect
+        # deception, so a reply that fails any check is treated as spoofed or
+        # injected rather than trusted. The originate-timestamp echo is the
+        # load-bearing defence: an off-path attacker who cannot observe the
+        # request cannot forge the 64-bit transmit timestamp we sent, so a
+        # blindly-injected reply is rejected here.
+        leap = (data[0] >> 6) & 0x03
+        mode = data[0] & 0x07
+        stratum = data[1]
+        if mode != 4:
+            raise NtpQueryError(
+                f"NTP response from {self._server} is not a server reply "
+                f"(mode {mode}, expected 4)"
+            )
+        if leap == 3:
+            raise NtpQueryError(
+                f"NTP server {self._server} reports an unsynchronized clock "
+                f"(leap indicator 3)"
+            )
+        if not 1 <= stratum <= 15:
+            raise NtpQueryError(
+                f"NTP response from {self._server} has unusable stratum {stratum} "
+                f"(expected 1-15)"
+            )
+        if data[24:32] != request[40:48]:
+            raise NtpQueryError(
+                f"NTP response from {self._server} did not echo the request's "
+                f"transmit timestamp — possible spoofed or replayed packet"
+            )
+
         t2 = _from_ntp(data[32:40])  # server receive
         t3 = _from_ntp(data[40:48])  # server transmit
         if t3 <= 0:

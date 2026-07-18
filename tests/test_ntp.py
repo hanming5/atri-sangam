@@ -13,13 +13,25 @@ from atri_sangam.models import CH_NTP_TIME
 
 
 class FakeSocket:
-    """UDP socket double that replies with a crafted NTP packet."""
+    """UDP socket double that replies with a crafted NTP packet.
+
+    Defaults produce a well-formed server reply: leap 0, version 3, mode 4
+    (server), stratum 2, and an originate timestamp that echoes the client's
+    transmit timestamp. Override any field to craft a spoofed / malformed
+    reply for the anti-spoofing tests.
+    """
 
     def __init__(self, server_time: float | None, *, timeout: bool = False,
-                 short: bool = False):
+                 short: bool = False, li: int = 0, vn: int = 3, mode: int = 4,
+                 stratum: int = 2, originate: bytes | None = None):
         self._server_time = server_time
         self._timeout = timeout
         self._short = short
+        self._li = li
+        self._vn = vn
+        self._mode = mode
+        self._stratum = stratum
+        self._originate = originate  # None → echo the request (well-formed)
         self._request: bytes | None = None
         self.closed = False
 
@@ -35,11 +47,16 @@ class FakeSocket:
         if self._short:
             return b"\x00" * 10, ("127.0.0.1", 123)
         assert self._request is not None
-        # Echo client transmit ts into originate; set receive == transmit.
+        first = (self._li << 6) | (self._vn << 3) | self._mode
+        originate = (
+            self._originate if self._originate is not None
+            else self._request[40:48]         # echo client transmit ts
+        )
         server_ts = _to_ntp(self._server_time)
         packet = (
-            b"\x1c" + b"\x00" * 23           # header + ref ts
-            + self._request[40:48]            # originate  (bytes 24:32)
+            bytes([first & 0xFF, self._stratum & 0xFF])  # LI/VN/Mode + stratum
+            + b"\x00" * 22                    # poll .. reference ts
+            + originate                       # originate  (bytes 24:32)
             + server_ts                       # receive    (bytes 32:40)
             + server_ts                       # transmit   (bytes 40:48)
         )
@@ -87,6 +104,64 @@ class TestSntpClient:
             "test.invalid",
             socket_factory=lambda: FakeSocket(None, short=True),
             time_func=make_clock([0.0, 0.1]),
+        )
+        with pytest.raises(NtpQueryError):
+            client.query()
+
+    def test_rejects_spoofed_originate_timestamp(self):
+        # An honest server echoes the client's transmit timestamp into the
+        # originate field. A reply that does not is a replay / off-path
+        # injection — an attacker who cannot see the request cannot forge it.
+        sock = FakeSocket(server_time=1005.1, originate=_to_ntp(999.0))
+        client = SntpClient(
+            "test.invalid",
+            socket_factory=lambda: sock,
+            time_func=make_clock([1000.0, 1000.2]),
+        )
+        with pytest.raises(NtpQueryError):
+            client.query()
+        assert sock.closed, "socket must be closed even on a rejected reply"
+
+    def test_rejects_non_server_mode(self):
+        # Mode 3 = client. A genuine reply is mode 4 (server).
+        sock = FakeSocket(server_time=1005.1, mode=3)
+        client = SntpClient(
+            "test.invalid",
+            socket_factory=lambda: sock,
+            time_func=make_clock([1000.0, 1000.2]),
+        )
+        with pytest.raises(NtpQueryError):
+            client.query()
+
+    def test_rejects_kiss_of_death_stratum_zero(self):
+        # Stratum 0 is a kiss-o'-death / unspecified packet, not a usable time.
+        sock = FakeSocket(server_time=1005.1, stratum=0)
+        client = SntpClient(
+            "test.invalid",
+            socket_factory=lambda: sock,
+            time_func=make_clock([1000.0, 1000.2]),
+        )
+        with pytest.raises(NtpQueryError):
+            client.query()
+
+    def test_rejects_unsynchronized_stratum(self):
+        # Stratum >= 16 means the server itself is not synchronized.
+        sock = FakeSocket(server_time=1005.1, stratum=16)
+        client = SntpClient(
+            "test.invalid",
+            socket_factory=lambda: sock,
+            time_func=make_clock([1000.0, 1000.2]),
+        )
+        with pytest.raises(NtpQueryError):
+            client.query()
+
+    def test_rejects_alarm_leap_indicator(self):
+        # Leap indicator 3 = alarm condition (clock not synchronized).
+        sock = FakeSocket(server_time=1005.1, li=3)
+        client = SntpClient(
+            "test.invalid",
+            socket_factory=lambda: sock,
+            time_func=make_clock([1000.0, 1000.2]),
         )
         with pytest.raises(NtpQueryError):
             client.query()
