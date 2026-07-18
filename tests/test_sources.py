@@ -1,0 +1,128 @@
+"""Runner NMEA sources — all offline, no real sockets/serial/gpsd."""
+
+from __future__ import annotations
+
+import io
+import pytest
+from datetime import datetime, timezone
+
+from atri_sangam.config import SiteConfig
+from atri_sangam.runner.sources import NmeaSource, SimulatorSource
+from atri_sangam.simulators.nmea_sim import Clean, Dropout, NmeaSimulator
+
+SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=-0.0, altitude_m=10.0)
+START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+
+
+class TestSimulatorSource:
+    def test_yields_rmc_lines_for_clean_run(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        src = SimulatorSource(sim, duration_s=5.0, scenario=Clean(), rate_hz=1.0)
+        lines = list(src.lines())
+        assert len(lines) == 5
+        assert all(line.startswith("$") and "RMC" in line for line in lines)
+        src.close()
+
+    def test_skips_dropout_frames(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        # 10 s run, 4 s outage from t=2 → 4 silent frames dropped.
+        src = SimulatorSource(
+            sim, duration_s=10.0, scenario=Dropout(begin_at_s=2.0, duration_s=4.0)
+        )
+        lines = list(src.lines())
+        assert len(lines) == 6  # 10 frames minus 4 dropped
+
+    def test_satisfies_protocol(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        src = SimulatorSource(sim, duration_s=1.0, scenario=Clean())
+        assert isinstance(src, NmeaSource)
+
+
+class FakeSocket:
+    """Minimal socket double: records sent bytes, serves canned recv lines."""
+
+    def __init__(self, script: str):
+        self.sent: list[bytes] = []
+        self._fp = io.StringIO(script)
+
+    def sendall(self, data: bytes) -> None:
+        self.sent.append(data)
+
+    def makefile(self, *_a, **_k):
+        return self._fp
+
+    def close(self) -> None:
+        self._fp.close()
+
+
+class TestGpsdSource:
+    def test_yields_only_nmea_lines_and_sends_watch(self):
+        from atri_sangam.runner.sources import GpsdSource
+
+        script = (
+            '{"class":"VERSION","release":"3.22"}\n'
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX\n"
+            '{"class":"TPV","mode":3}\n'
+            "$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX\n"
+        )
+        sock = FakeSocket(script)
+        src = GpsdSource(connect=lambda: sock)
+        lines = list(src.lines())
+        assert lines == [
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX",
+            "$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX",
+        ]
+        assert sock.sent, "must send a WATCH command"
+        assert b"WATCH" in sock.sent[0]
+        src.close()
+
+
+class FakeSerial:
+    """Serial handle double: readline() pops canned byte lines, then b''."""
+
+    def __init__(self, chunks: list[bytes]):
+        self._chunks = list(chunks)
+        self.closed = False
+
+    def readline(self) -> bytes:
+        return self._chunks.pop(0) if self._chunks else b""
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestSerialSource:
+    def test_yields_nmea_lines_until_stream_ends(self):
+        from atri_sangam.runner.sources import SerialSource
+
+        handle = FakeSerial([
+            b"$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX\r\n",
+            b"garbage not nmea\r\n",
+            b"$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX\r\n",
+        ])
+        src = SerialSource("/dev/ttyUSB0", open_serial=lambda: handle)
+        lines = list(src.lines())
+        assert lines == [
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX",
+            "$GPGGA,120000.00,5128.00,N,00000.10,W,1,08,1.0,10.0,M,0.0,M,,*XX",
+        ]
+        src.close()
+        assert handle.closed
+
+    def test_missing_pyserial_raises_configerror(self, monkeypatch):
+        import builtins
+
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.sources import SerialSource
+
+        real_import = builtins.__import__
+
+        def no_serial(name, *args, **kwargs):
+            if name == "serial":
+                raise ImportError("no pyserial")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", no_serial)
+        src = SerialSource("/dev/ttyUSB0")  # no open_serial → real path
+        with pytest.raises(ConfigError):
+            next(src.lines())

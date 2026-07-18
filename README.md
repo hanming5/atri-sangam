@@ -68,6 +68,26 @@ pip install -e .[dashboard]
 python -m atri_sangam.dashboard.app --scenario time_walk   # http://localhost:8050
 ```
 
+## Running as a service
+
+Turn the library into a long-running monitor with `atri-sangam-run`:
+
+```bash
+# Simulated source (no hardware) — smoke-test the daemon:
+atri-sangam-run --source sim --scenario time_walk --lat 51.4779 --lon -0.0015
+
+# Real receiver via gpsd (recommended, stdlib-only):
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db /var/lib/atri-sangam/db.sqlite
+
+# Direct serial (needs the [serial] extra):
+pip install -e .[serial]
+atri-sangam-run --source serial --serial-port /dev/ttyUSB0 --lat <LAT> --lon <LON>
+```
+
+The monitor runs one thread per source/collector behind a single lock, polls
+NTP and updates holdover on a cadence, and persists samples + alarms to SQLite.
+A sample systemd unit is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
+
 ## Deploying at your own site
 
 1. **Survey your antenna.** Average a day of fixes from a healthy receiver
@@ -118,7 +138,7 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
 - WWVB (60 kHz) receiver channel — best value-per-dollar independent time
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
-- gpsd/pyserial runner service and systemd unit
+- ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`
 - C/N₀ uniformity analysis from GSV sentences (a spoofing tell)
 - TimescaleDB store behind the same interface
 

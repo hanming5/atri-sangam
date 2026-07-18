@@ -1,0 +1,199 @@
+"""Runner step methods — single-threaded, deterministic, injectable."""
+
+from __future__ import annotations
+
+import itertools
+import threading
+from datetime import datetime, timezone
+
+import pytest
+
+from atri_sangam.collectors.gps import GpsSampleFactory
+from atri_sangam.collectors.holdover import HoldoverModel
+from atri_sangam.config import MonitorConfig, SiteConfig
+from atri_sangam.discrepancy.engine import DiscrepancyEngine
+from atri_sangam.exceptions import CollectorTimeout
+from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME, CH_HOLDOVER, Sample
+from atri_sangam.runner.config import RunnerConfig
+from atri_sangam.runner.monitor import Monitor
+from atri_sangam.runner.sources import SimulatorSource
+from atri_sangam.simulators.nmea_sim import Clean, NmeaSimulator, TimeWalk
+from atri_sangam.storage.store import SqliteStore
+
+SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0, altitude_m=10.0)
+START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+
+
+def build(engine=None, *, ntp_collector=None, time_func=None):
+    engine = engine or DiscrepancyEngine(MonitorConfig(site=SITE))
+    mon = Monitor(
+        engine=engine,
+        source=None,  # step tests call _*_step directly; no source needed
+        gps_factory=GpsSampleFactory(SITE),
+        holdover=HoldoverModel(window=50),
+        ntp_collector=ntp_collector,
+        config=RunnerConfig(ntp_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
+        time_func=time_func or (lambda: 1000.0),
+    )
+    return engine, mon
+
+
+class TestRunnerConfig:
+    def test_rejects_nonpositive_cadence(self):
+        from atri_sangam.exceptions import ConfigError
+
+        with pytest.raises(ConfigError):
+            RunnerConfig(ntp_poll_s=0.0)
+        with pytest.raises(ConfigError):
+            RunnerConfig(staleness_check_s=-1.0)
+
+
+class TestNmeaStep:
+    def test_derives_holdover_residual_pre_update(self):
+        engine, mon = build()
+        sim = NmeaSimulator(SITE, START, seed=1)
+        lines = [f.rmc for f in sim.frames(4.0, Clean()) if f.rmc]
+        # Step 1: 1 holdover point → not ready → no residual.
+        mon._nmea_step(lines[0], local_unix_time=START.timestamp())
+        assert engine.status()[CH_GPS_TIME]["samples"] == 1
+        assert CH_HOLDOVER not in engine.status()
+        # Step 2: model reaches 2 points only AFTER this step; residual is
+        # computed PRE-update, so the holdover channel is still absent here.
+        mon._nmea_step(lines[1], local_unix_time=START.timestamp() + 1.0)
+        assert CH_HOLDOVER not in engine.status()
+        # Step 3: model was ready at entry (2 points) → residual ingested now.
+        mon._nmea_step(lines[2], local_unix_time=START.timestamp() + 2.0)
+        assert CH_HOLDOVER in engine.status()
+
+    def test_bad_line_is_dropped_not_raised(self):
+        engine, mon = build()
+        mon._nmea_step("not a sentence", local_unix_time=1000.0)  # must not raise
+        assert engine.status() == {}
+
+
+class TestNtpStep:
+    def test_single_sample_collector_ingested(self):
+        engine, mon = build(
+            ntp_collector=_StubCollector(Sample(CH_NTP_TIME, 1000.0, 0.02))
+        )
+        mon._ntp_step()
+        assert engine.status()[CH_NTP_TIME]["samples"] == 1
+
+    def test_list_collector_all_samples_ingested(self):
+        engine, mon = build(
+            ntp_collector=_StubCollector(
+                [Sample(CH_NTP_TIME, 1000.0, 0.02), Sample("ntp_consensus_spread", 1000.0, 0.01)]
+            )
+        )
+        mon._ntp_step()
+        assert engine.status()[CH_NTP_TIME]["samples"] == 1
+        assert engine.status()["ntp_consensus_spread"]["samples"] == 1
+
+    def test_collector_failure_is_swallowed(self):
+        engine, mon = build(ntp_collector=_FailingCollector(CollectorTimeout("down")))
+        mon._ntp_step()  # must not raise
+        assert engine.status() == {}
+
+
+class TestStalenessStep:
+    def test_flags_silent_channel(self):
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        engine.ingest(Sample(CH_NTP_TIME, 0.0, 0.02))  # last sample at t=0
+        _, mon = build(engine=engine)
+        mon._staleness_step(now=10_000.0)  # far past max_sample_age
+        assert engine.status()[CH_NTP_TIME]["status"] == "stale"
+
+
+class _StubCollector:
+    def __init__(self, result):
+        self._result = result
+
+    def collect(self):
+        return self._result
+
+
+class _FailingCollector:
+    def __init__(self, exc):
+        self._exc = exc
+
+    def collect(self):
+        raise self._exc
+
+
+def _epoch_clock(start_ts: float, step: float = 1.0):
+    """Thread-safe monotonic clock aligned to the sim epoch: start, start+step, ...
+
+    Only the NMEA reader thread calls it during the drain (NTP disabled,
+    staleness idle over a large interval), so successive calls align local
+    arrival time with the simulator's true frame time — making residuals
+    meaningful and the assertions deterministic.
+    """
+    counter = itertools.count()
+    lock = threading.Lock()
+
+    def clock() -> float:
+        with lock:
+            return start_ts + step * next(counter)
+
+    return clock
+
+
+def _run_scenario(scenario):
+    store = SqliteStore(":memory:")
+    engine = DiscrepancyEngine(MonitorConfig(site=SITE), store=store)
+    sim = NmeaSimulator(SITE, START, seed=7)
+    source = SimulatorSource(sim, duration_s=60.0, scenario=scenario, rate_hz=1.0)
+    mon = Monitor(
+        engine=engine,
+        source=source,
+        gps_factory=GpsSampleFactory(SITE),
+        holdover=HoldoverModel(window=50),
+        ntp_collector=None,  # NMEA-only: keeps the epoch clock aligned
+        config=RunnerConfig(ntp_poll_s=999.0, staleness_check_s=999.0, join_timeout_s=2.0),
+        time_func=_epoch_clock(START.timestamp()),
+    )
+    mon.start()
+    assert mon.source_exhausted.wait(timeout=5.0), "source did not drain in time"
+    mon.stop()
+    return store
+
+
+class TestMonitorIntegration:
+    def test_clean_run_produces_samples_and_no_alarms(self):
+        store = _run_scenario(Clean())
+        assert len(store.samples(CH_GPS_TIME)) == 60
+        assert store.alarms() == []
+        store.close()
+
+    def test_time_walk_raises_gps_time_alarms(self):
+        store = _run_scenario(TimeWalk(rate_s_per_s=0.05, begin_at_s=0.0))
+        gps_time_alarms = [a for a in store.alarms() if a.channel == CH_GPS_TIME]
+        assert gps_time_alarms, "a growing time spoof must alarm on gps_time_offset"
+        store.close()
+
+
+class TestCli:
+    def test_build_monitor_from_sim_args_wires_a_runnable_monitor(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args([
+            "--source", "sim", "--scenario", "clean", "--sim-duration", "5",
+            "--lat", "51.5", "--lon", "0.0", "--alt-m", "10", "--db", ":memory:",
+        ])
+        mon, store = build_monitor(args)
+        mon.start()
+        assert mon.source_exhausted.wait(timeout=5.0)
+        mon.stop()
+        assert len(store.samples(CH_GPS_TIME)) == 5
+        store.close()
+
+    def test_rejects_unknown_scenario(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+        from atri_sangam.exceptions import ConfigError
+
+        args = build_args([
+            "--source", "sim", "--scenario", "nope",
+            "--lat", "51.5", "--lon", "0.0",
+        ])
+        with pytest.raises(ConfigError):
+            build_monitor(args)

@@ -1,0 +1,19 @@
+# Sample systemd unit for the Atri Sangam fixed-site monitor.
+# Copy to /etc/systemd/system/, edit the survey coordinates and paths, then:
+#   sudo systemctl daemon-reload && sudo systemctl enable --now atri-sangam
+[Unit]
+Description=Atri Sangam GPS/PNT integrity monitor
+After=network-online.target gpsd.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/atri-sangam-run --source gpsd \
+    --lat 0.0 --lon 0.0 --alt-m 0.0 --db /var/lib/atri-sangam/atri-sangam.db
+Restart=on-failure
+RestartSec=5
+DynamicUser=yes
+StateDirectory=atri-sangam
+
+[Install]
+WantedBy=multi-user.target

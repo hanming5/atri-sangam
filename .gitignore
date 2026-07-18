@@ -9,3 +9,7 @@ dist/
 htmlcov/
 .venv/
 venv/
+
+# Runner SQLite databases (runtime artifacts)
+*.db
+*.sqlite

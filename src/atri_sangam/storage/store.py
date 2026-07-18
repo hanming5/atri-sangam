@@ -49,7 +49,7 @@ class SqliteStore:
 
     def __init__(self, path: str = ":memory:") -> None:
         try:
-            self._conn = sqlite3.connect(path)
+            self._conn = sqlite3.connect(path, check_same_thread=False)
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
         except sqlite3.Error as exc:
