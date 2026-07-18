@@ -21,6 +21,7 @@ CH_GPS_POSITION = "gps_position_error" # meters: fix distance from surveyed site
 CH_NTP_TIME = "ntp_time_offset"        # seconds: NTP server minus local clock
 CH_HOLDOVER = "holdover_residual"      # seconds: observed offset minus drift model
 CH_SOLAR = "solar_elevation_residual"  # degrees: observed minus predicted elevation
+CH_NTP_SPREAD = "ntp_consensus_spread"  # seconds: max deviation of any server from NTP consensus
 
 
 class ChannelStatus(str, Enum):

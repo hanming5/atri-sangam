@@ -46,6 +46,10 @@ class NtpQueryError(CollectorError):
     """An SNTP exchange failed or the response packet was invalid."""
 
 
+class NtpConsensusError(CollectorError):
+    """Too few NTP servers responded or agreed to form a consensus offset."""
+
+
 class ModelNotReadyError(CollectorError):
     """A predictive model (e.g. clock holdover) has too little data to predict."""
 
