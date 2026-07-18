@@ -1,0 +1,36 @@
+"""Runner NMEA sources — all offline, no real sockets/serial/gpsd."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from atri_sangam.config import SiteConfig
+from atri_sangam.runner.sources import NmeaSource, SimulatorSource
+from atri_sangam.simulators.nmea_sim import Clean, Dropout, NmeaSimulator
+
+SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=-0.0, altitude_m=10.0)
+START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+
+
+class TestSimulatorSource:
+    def test_yields_rmc_lines_for_clean_run(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        src = SimulatorSource(sim, duration_s=5.0, scenario=Clean(), rate_hz=1.0)
+        lines = list(src.lines())
+        assert len(lines) == 5
+        assert all(line.startswith("$") and "RMC" in line for line in lines)
+        src.close()
+
+    def test_skips_dropout_frames(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        # 10 s run, 4 s outage from t=2 → 4 silent frames dropped.
+        src = SimulatorSource(
+            sim, duration_s=10.0, scenario=Dropout(begin_at_s=2.0, duration_s=4.0)
+        )
+        lines = list(src.lines())
+        assert len(lines) == 6  # 10 frames minus 4 dropped
+
+    def test_satisfies_protocol(self):
+        sim = NmeaSimulator(SITE, START, seed=1)
+        src = SimulatorSource(sim, duration_s=1.0, scenario=Clean())
+        assert isinstance(src, NmeaSource)
