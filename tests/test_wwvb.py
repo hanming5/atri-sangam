@@ -8,6 +8,7 @@ import pytest
 
 from atri_sangam.collectors.wwvb import (
     Symbol,
+    SymbolFrameReceiver,
     _DOY,
     _HOUR,
     _MINUTE,
@@ -95,3 +96,29 @@ class TestDecodeFrame:
                 frame[idx] = Symbol.ONE
         with pytest.raises(WwvbDecodeError):
             decode_frame(frame)
+
+
+class TestSymbolFrameReceiver:
+    def test_syncs_on_double_marker_and_emits_one_frame(self):
+        good = encode_frame(0, 12, 199, 26)  # 60 symbols, index 0 is a MARKER
+        # Leading junk, then a lone MARKER (acts as the prior minute's second 59),
+        # then the aligned frame whose index 0 is also a MARKER → sync boundary.
+        stream = [Symbol.ZERO, Symbol.ONE, Symbol.MARKER] + good
+        frames = list(SymbolFrameReceiver().frames(iter(stream)))
+        assert len(frames) == 1
+        assert frames[0] == good
+        assert decode_frame(frames[0]) == datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+
+    def test_emits_consecutive_minutes(self):
+        m1 = encode_frame(0, 12, 199, 26)
+        m2 = encode_frame(1, 12, 199, 26)
+        # m1 ends with a MARKER (second 59); m2 starts with a MARKER (second 0)
+        # → the boundary between them is the double-marker sync.
+        stream = [Symbol.MARKER] + m1 + m2
+        frames = list(SymbolFrameReceiver().frames(iter(stream)))
+        assert frames == [m1, m2]
+
+    def test_no_frame_without_sync(self):
+        # A run with no consecutive markers never yields a frame.
+        stream = [Symbol.ZERO, Symbol.ONE] * 100
+        assert list(SymbolFrameReceiver().frames(iter(stream))) == []

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from typing import Sequence
+from typing import Iterable, Iterator, Sequence
 
 from ..exceptions import WwvbDecodeError
 
@@ -101,3 +101,30 @@ def decode_frame(symbols: Sequence[Symbol]) -> datetime:
     return datetime(year, 1, 1, tzinfo=timezone.utc) + timedelta(
         days=doy - 1, hours=hour, minutes=minute
     )
+
+
+class SymbolFrameReceiver:
+    """Emit aligned 60-symbol frames from a continuous WWVB symbol stream.
+
+    The only place two markers occur back-to-back is the minute boundary —
+    second 59 (the previous minute's end marker) immediately followed by second
+    0 (this minute's reference marker). We sync on that double-marker: the
+    second marker begins a frame. Symbols before the first sync are discarded.
+    """
+
+    def frames(self, symbols: Iterable[Symbol]) -> Iterator[list[Symbol]]:
+        prev_marker = False
+        frame: list[Symbol] | None = None
+        for sym in symbols:
+            if frame is not None:
+                frame.append(sym)
+                if len(frame) == 60:
+                    yield frame
+                    # The last symbol (second 59) is a marker; the next symbol
+                    # is second 0 of the following minute — continue framing.
+                    frame = None
+                    prev_marker = sym is Symbol.MARKER
+                continue
+            if sym is Symbol.MARKER and prev_marker:
+                frame = [sym]  # this marker is second 0 of a new frame
+            prev_marker = sym is Symbol.MARKER
