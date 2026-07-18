@@ -197,3 +197,45 @@ class TestCli:
         ])
         with pytest.raises(ConfigError):
             build_monitor(args)
+
+
+class TestNtpWiring:
+    BASE = ["--source", "sim", "--scenario", "clean", "--lat", "51.5",
+            "--lon", "0.0", "--db", ":memory:"]
+
+    def test_no_ntp_server_disables_ntp(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(self.BASE))
+        assert mon._ntp is None
+        store.close()
+
+    def test_one_ntp_server_uses_single_collector(self):
+        from atri_sangam.collectors.ntp import NtpCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(self.BASE + ["--ntp-server", "pool.ntp.org"])
+        )
+        assert isinstance(mon._ntp, NtpCollector)
+        store.close()
+
+    def test_two_plus_servers_use_consensus(self):
+        from atri_sangam.collectors.ntp_consensus import MultiNtpCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(self.BASE + ["--ntp-server", "a", "--ntp-server", "b", "--ntp-server", "c"])
+        )
+        assert isinstance(mon._ntp, MultiNtpCollector)
+        store.close()
+
+    def test_min_agreement_out_of_range_raises(self):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args(
+            self.BASE + ["--ntp-server", "a", "--ntp-server", "b", "--ntp-min-agreement", "5"]
+        )
+        with pytest.raises(ConfigError):
+            build_monitor(args)

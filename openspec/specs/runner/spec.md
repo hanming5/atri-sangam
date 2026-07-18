@@ -56,3 +56,23 @@ pollutes the drift fit.
 - **GIVEN** a finite `SimulatorSource` running a growing time-walk spoof
 - **WHEN** the `Monitor` drains it
 - **THEN** alarms on `gps_time_offset` are persisted to the store
+
+### Requirement: Opt-in NTP channel by server count
+
+The runner SHALL enable the NTP channel only when one or more `--ntp-server`
+hosts are supplied: zero servers leaves NTP disabled (air-gapped), exactly one
+uses a single `NtpCollector`, and two or more use a `MultiNtpCollector`
+(Byzantine consensus). An out-of-range `--ntp-min-agreement` SHALL raise
+`ConfigError`.
+
+#### Scenario: Two or more servers select consensus
+
+- **GIVEN** `--ntp-server` supplied twice or more
+- **WHEN** the monitor is built
+- **THEN** its NTP collector is a `MultiNtpCollector`
+
+#### Scenario: No server leaves NTP off
+
+- **GIVEN** no `--ntp-server` argument
+- **WHEN** the monitor is built
+- **THEN** no NTP collector is wired and the NTP thread does not start
