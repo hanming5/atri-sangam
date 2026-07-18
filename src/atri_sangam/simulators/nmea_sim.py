@@ -1,0 +1,236 @@
+"""Deterministic GPS receiver simulator with injectable attack scenarios.
+
+Serves three purposes at once:
+
+1. **Mock data** for the test suite — every detector test runs against
+   synthetic NMEA streams, no hardware required.
+2. **Demo material** — ``atri-sangam-demo`` replays scenarios end to end.
+3. **Red-team tool** — users can point the simulator at their own deployed
+   thresholds to verify an attack of a given profile would be caught.
+
+All randomness is seeded, so a given (scenario, seed) pair always produces
+byte-identical sentence streams.
+
+Spec: ``openspec/specs/simulation/spec.md``.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Iterator
+
+from ..config import SiteConfig
+from ..exceptions import SimulationError
+from .. import geo  # noqa: F401  (kept for symmetry; conversions below are local)
+from ..collectors.nmea import compute_checksum
+
+_M_PER_DEG_LAT = 111_320.0
+
+
+# ---------------------------------------------------------------------------
+# Scenarios
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class Clean:
+    """Healthy GPS: exact time, position noise only."""
+
+
+@dataclass(frozen=True, slots=True)
+class TimeWalk:
+    """Slow-walk time spoof: GPS-reported time drifts from truth.
+
+    Attributes:
+        rate_s_per_s: Added seconds of offset per second of elapsed time.
+        begin_at_s: Scenario time at which the walk starts.
+    """
+
+    rate_s_per_s: float
+    begin_at_s: float = 0.0
+
+    def __post_init__(self) -> None:
+        if self.begin_at_s < 0:
+            raise SimulationError(f"begin_at_s must be >= 0, got {self.begin_at_s!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class PositionJump:
+    """Position spoof: reported fix jumps by a fixed local offset.
+
+    Attributes:
+        east_m: Eastward displacement, meters.
+        north_m: Northward displacement, meters.
+        at_s: Scenario time at which the jump occurs.
+    """
+
+    east_m: float
+    north_m: float
+    at_s: float
+
+    def __post_init__(self) -> None:
+        if self.at_s < 0:
+            raise SimulationError(f"at_s must be >= 0, got {self.at_s!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class Dropout:
+    """Jamming/outage: no sentences emitted during a window.
+
+    Attributes:
+        begin_at_s: Scenario time the outage starts.
+        duration_s: Outage length, seconds.
+    """
+
+    begin_at_s: float
+    duration_s: float
+
+    def __post_init__(self) -> None:
+        if self.begin_at_s < 0 or self.duration_s <= 0:
+            raise SimulationError(
+                f"invalid dropout window: begin={self.begin_at_s!r},"
+                f" duration={self.duration_s!r}"
+            )
+
+
+Scenario = Clean | TimeWalk | PositionJump | Dropout
+
+
+# ---------------------------------------------------------------------------
+# Frames and simulator
+# ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class SimFrame:
+    """One simulated receiver epoch.
+
+    Attributes:
+        true_unix_time: Ground-truth local clock at emission (Unix seconds).
+        rmc: RMC sentence, or ``None`` during a dropout.
+        gga: GGA sentence, or ``None`` during a dropout.
+    """
+
+    true_unix_time: float
+    rmc: str | None
+    gga: str | None
+
+
+def _fmt_lat(lat: float) -> tuple[str, str]:
+    hemi = "S" if lat < 0 else "N"
+    lat = abs(lat)
+    deg = int(lat)
+    minutes = (lat - deg) * 60.0
+    return f"{deg:02d}{minutes:07.4f}", hemi
+
+
+def _fmt_lon(lon: float) -> tuple[str, str]:
+    hemi = "W" if lon < 0 else "E"
+    lon = abs(lon)
+    deg = int(lon)
+    minutes = (lon - deg) * 60.0
+    return f"{deg:03d}{minutes:07.4f}", hemi
+
+
+def _wrap(payload: str) -> str:
+    return f"${payload}*{compute_checksum(payload)}"
+
+
+class NmeaSimulator:
+    """Generate NMEA streams for a fixed site under a scenario.
+
+    Args:
+        site: Surveyed site the simulated receiver sits at.
+        start_time: Aware UTC datetime of the first frame.
+        seed: RNG seed; identical seeds yield identical streams.
+        position_noise_m: 1-sigma per-axis Gaussian fix noise (default 2 m,
+            typical for a consumer receiver with open sky).
+
+    Raises:
+        SimulationError: If ``start_time`` is naive.
+    """
+
+    def __init__(
+        self,
+        site: SiteConfig,
+        start_time: datetime,
+        *,
+        seed: int = 0,
+        position_noise_m: float = 2.0,
+    ) -> None:
+        if start_time.tzinfo is None:
+            raise SimulationError("start_time must be timezone-aware")
+        self._site = site
+        self._start = start_time.astimezone(timezone.utc)
+        self._seed = seed
+        self._noise_m = position_noise_m
+
+    def frames(
+        self, duration_s: float, scenario: Scenario, rate_hz: float = 1.0
+    ) -> Iterator[SimFrame]:
+        """Yield one :class:`SimFrame` per epoch.
+
+        Args:
+            duration_s: Total simulated span, seconds.
+            scenario: Attack (or :class:`Clean`) profile to apply.
+            rate_hz: Frames per second of simulated time.
+
+        Raises:
+            SimulationError: Non-positive duration or rate.
+        """
+        if duration_s <= 0 or rate_hz <= 0:
+            raise SimulationError(
+                f"duration_s and rate_hz must be > 0, got {duration_s!r}, {rate_hz!r}"
+            )
+        rng = random.Random(self._seed)
+        dt_step = 1.0 / rate_hz
+        n = int(duration_s * rate_hz)
+        lat_site, lon_site = self._site.latitude_deg, self._site.longitude_deg
+
+        for i in range(n):
+            elapsed = i * dt_step
+            true_dt = self._start + timedelta(seconds=elapsed)
+            true_unix = true_dt.timestamp()
+
+            # Dropout: emit an empty frame (silence is the signal).
+            if isinstance(scenario, Dropout) and (
+                scenario.begin_at_s <= elapsed < scenario.begin_at_s + scenario.duration_s
+            ):
+                yield SimFrame(true_unix, None, None)
+                continue
+
+            # Time as reported by the (possibly spoofed) receiver.
+            spoof_offset = 0.0
+            if isinstance(scenario, TimeWalk) and elapsed >= scenario.begin_at_s:
+                spoof_offset = scenario.rate_s_per_s * (elapsed - scenario.begin_at_s)
+            reported_dt = true_dt + timedelta(seconds=spoof_offset)
+
+            # Position: site + noise (+ jump if active).
+            north = rng.gauss(0.0, self._noise_m)
+            east = rng.gauss(0.0, self._noise_m)
+            if isinstance(scenario, PositionJump) and elapsed >= scenario.at_s:
+                north += scenario.north_m
+                east += scenario.east_m
+            lat = lat_site + north / _M_PER_DEG_LAT
+            lon = lon_site + east / (
+                _M_PER_DEG_LAT * max(0.01, math.cos(math.radians(lat_site)))
+            )
+
+            lat_s, lat_h = _fmt_lat(lat)
+            lon_s, lon_h = _fmt_lon(lon)
+            # Centisecond resolution: sub-second spoof offsets must survive
+            # formatting, or slow-walk scenarios would be silently truncated.
+            hhmmss = (
+                reported_dt.strftime("%H%M%S")
+                + f".{reported_dt.microsecond // 10_000:02d}"
+            )
+            ddmmyy = reported_dt.strftime("%d%m%y")
+
+            rmc = _wrap(
+                f"GPRMC,{hhmmss},A,{lat_s},{lat_h},{lon_s},{lon_h},"
+                f"0.0,0.0,{ddmmyy},,,A"
+            )
+            gga = _wrap(
+                f"GPGGA,{hhmmss},{lat_s},{lat_h},{lon_s},{lon_h},"
+                f"1,08,1.0,{self._site.altitude_m:.1f},M,0.0,M,,"
+            )
+            yield SimFrame(true_unix, rmc, gga)

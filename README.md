@@ -1,0 +1,131 @@
+# Atri Sangam
+
+*The assembly that notices when the sky goes dark.*
+
+**Fixed-site GPS/PNT integrity monitoring.** Atri Sangam cross-checks what
+your GPS receiver reports against independent references — NTP, local-clock
+holdover, and celestial prediction — and raises explainable alarms when the
+numbers stop agreeing: jamming, spoofing, or plain outage.
+
+## The name
+
+**Atri** (अत्रि) is the Vedic sage whom the Rig Veda (5.40) credits with
+restoring the Sun during the eclipse of Svarbhanu — tradition remembers him
+as the one who understood what was happening when the sky's most trusted
+reference suddenly went dark, and knew it would return. **Sangam** (சங்கம்)
+is confluence and assembly: rivers meeting, and the classical Tamil
+academies where independent voices reached consensus by collective
+judgment. That is this system's architecture — a sangam of independent
+channels deliberating over what the sky and the clocks are really saying,
+presided over by Atri's kind of vigilance.
+
+Atri Sangam does not replace GPS precision (GPS is nanoseconds; radio time
+is milliseconds; celestial observation is seconds). Its mission is
+**detecting and surviving GPS anomalies** at a fixed installation whose
+antenna position has been surveyed once and is thereafter treated as truth.
+
+## How it works
+
+```
+[GPS receiver: NMEA RMC/GGA] ──► gps_time_offset ────┐   residual streams
+                             └──► gps_position_error ─┤
+[SNTP client (RFC 4330)] ───────► ntp_time_offset ────┤
+[Local clock holdover model] ───► holdover_residual ──┼──► DiscrepancyEngine
+[Solar predictor + sensor*] ────► solar_elev_residual ┘      │        │
+                                                   step + CUSUM    staleness
+             * optional hardware                        │        │
+                                                        ▼        ▼
+                                          [SQLite store] ◄── [Alarms w/ provenance]
+                                                        │
+                                                        ▼
+                                          [Dash dashboard: health pills,
+                                           residual strips, event log]
+```
+
+Three detector layers, because attacks come in three flavors:
+
+| Layer       | Catches                                | Mechanism                       |
+| ----------- | -------------------------------------- | ------------------------------- |
+| `step`      | Jumps — crude spoofing, glitches       | per-sample threshold            |
+| `cusum`     | Slow walks — sophisticated spoofing    | two-sided tabular CUSUM         |
+| `staleness` | Silence — jamming, outage, dead cable  | per-channel max sample age      |
+
+Every alarm carries provenance — channel, detector, value, threshold — so an
+operator sees an explainable event, not an opaque red light.
+
+## Quickstart
+
+```bash
+pip install -e .[dev]          # core is stdlib-only; dev adds pytest
+pytest                          # 66 tests, all against simulated/mock data
+
+atri-sangam-demo --scenario time_walk      # slow spoof → CUSUM alarms
+atri-sangam-demo --scenario position_jump  # 100 m jump → step alarm
+atri-sangam-demo --scenario dropout        # jamming → staleness alarms
+atri-sangam-demo --scenario clean          # healthy GPS → zero alarms
+
+pip install -e .[dashboard]
+python -m atri_sangam.dashboard.app --scenario time_walk   # http://localhost:8050
+```
+
+## Deploying at your own site
+
+1. **Survey your antenna.** Average a day of fixes from a healthy receiver
+   (or use a known benchmark). Put the result in a `SiteConfig`.
+2. **Feed real NMEA.** `GpsSampleFactory.samples_from_rmc(sentence, time.time())`
+   for each sentence from your serial port / gpsd — the factory is a pure
+   transformer, so wiring it to any transport is a few lines.
+3. **Add NTP.** `SntpClient("pool.ntp.org")` + `NtpCollector` gives you a
+   network time channel; run several against different servers.
+4. **Tune thresholds.** Defaults are sane for a consumer receiver with open
+   sky; use the simulator to red-team your own settings:
+   a `TimeWalk(rate_s_per_s=...)` you care about should alarm, `Clean()`
+   should not.
+
+## Attack scenario simulator
+
+The simulator triples as mock test data, demo driver, and red-team tool.
+Deterministic by seed — the same scenario always produces byte-identical
+NMEA streams.
+
+```python
+from atri_sangam.simulators.nmea_sim import NmeaSimulator, TimeWalk
+
+sim = NmeaSimulator(site, start_time, seed=42)
+for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
+    ...  # frame.rmc / frame.gga / frame.true_unix_time
+```
+
+## Design commitments
+
+- **Stdlib-only core.** The monitor must run in exactly the degraded,
+  possibly air-gapped environments it exists for. Dash/Plotly are an
+  optional extra.
+- **No fabricated data.** Failed collectors raise typed exceptions
+  (`CollectorTimeout`, `NtpQueryError`, ...); silence is then caught by
+  staleness detection. A monitor that invents readings is worse than none.
+- **Everything injectable.** Sockets, clocks, and stores are constructor
+  parameters, so the entire test suite is deterministic and offline.
+- **Specs are contracts.** Behavior is specified in `openspec/specs/` and
+  the acceptance tests mirror those scenarios one for one.
+
+## Roadmap
+
+- WWVB (60 kHz) receiver channel — best value-per-dollar independent time
+- Sun-sensor / camera channel wired to the included solar predictor
+- Star-tracker channel for nighttime time+position recovery
+- gpsd/pyserial runner service and systemd unit
+- C/N₀ uniformity analysis from GSV sentences (a spoofing tell)
+- TimescaleDB store behind the same interface
+
+## Landscape
+
+How Atri Sangam relates to GNSS firewalls (Microchip BlueSky),
+distributed monitors (GPSPATRON), receiver-embedded integrity (RAIM,
+Septentrio AIM+), alternative PNT (Satelles STL, NextNav, eLoran), and
+open-source neighbors (chrony, Lady Heather): see
+[docs/comparable-systems.md](docs/comparable-systems.md).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
