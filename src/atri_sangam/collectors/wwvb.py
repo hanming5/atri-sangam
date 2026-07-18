@@ -11,7 +11,9 @@ Spec: ``openspec/specs/wwvb-time/spec.md``.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from enum import Enum
+from typing import Sequence
 
 from ..exceptions import WwvbDecodeError
 
@@ -41,3 +43,61 @@ def symbol_from_low_ms(low_ms: float, *, tolerance_ms: float = 100.0) -> Symbol:
         if abs(low_ms - nominal) <= tolerance_ms:
             return symbol
     raise WwvbDecodeError(f"pulse width {low_ms}ms matches no WWVB symbol")
+
+
+_MARKERS = (0, 9, 19, 29, 39, 49, 59)
+_RESERVED_ZEROS = (4, 10, 11, 14, 20, 21, 24, 34, 35, 44, 54)
+# (weight, second-index) per BCD field, per the WWVB amplitude-modulated code.
+_MINUTE = ((40, 1), (20, 2), (10, 3), (8, 5), (4, 6), (2, 7), (1, 8))
+_HOUR = ((20, 12), (10, 13), (8, 15), (4, 16), (2, 17), (1, 18))
+_DOY = ((200, 22), (100, 23), (80, 25), (40, 26), (20, 27), (10, 28),
+        (8, 30), (4, 31), (2, 32), (1, 33))
+_YEAR = ((80, 45), (40, 46), (20, 47), (10, 48), (8, 50), (4, 51), (2, 52), (1, 53))
+
+
+def _bcd(symbols: Sequence[Symbol], field) -> int:
+    """Sum the weights of the ONE bits in a field; a MARKER there is invalid."""
+    total = 0
+    for weight, idx in field:
+        sym = symbols[idx]
+        if sym is Symbol.MARKER:
+            raise WwvbDecodeError(f"unexpected marker at data second {idx}")
+        if sym is Symbol.ONE:
+            total += weight
+    return total
+
+
+def decode_frame(symbols: Sequence[Symbol]) -> datetime:
+    """Decode a 60-symbol WWVB minute into its on-time UTC (second 0).
+
+    Args:
+        symbols: Exactly 60 symbols, aligned so index 0 is the frame reference
+            marker.
+
+    Returns:
+        Aware UTC ``datetime`` at the top of the encoded minute.
+
+    Raises:
+        WwvbDecodeError: Wrong length, a misplaced marker, a non-zero reserved
+            position, or an out-of-range time field.
+    """
+    if len(symbols) != 60:
+        raise WwvbDecodeError(f"frame must be 60 symbols, got {len(symbols)}")
+    for i in _MARKERS:
+        if symbols[i] is not Symbol.MARKER:
+            raise WwvbDecodeError(f"expected marker at second {i}, got {symbols[i].name}")
+    for i in _RESERVED_ZEROS:
+        if symbols[i] is not Symbol.ZERO:
+            raise WwvbDecodeError(f"reserved second {i} must be 0, got {symbols[i].name}")
+
+    minute = _bcd(symbols, _MINUTE)
+    hour = _bcd(symbols, _HOUR)
+    doy = _bcd(symbols, _DOY)
+    year = 2000 + _bcd(symbols, _YEAR)
+    if minute > 59 or hour > 23 or not 1 <= doy <= 366:
+        raise WwvbDecodeError(
+            f"out-of-range time: year={year} doy={doy} {hour:02d}:{minute:02d}"
+        )
+    return datetime(year, 1, 1, tzinfo=timezone.utc) + timedelta(
+        days=doy - 1, hours=hour, minutes=minute
+    )

@@ -2,9 +2,19 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 import pytest
 
-from atri_sangam.collectors.wwvb import Symbol, symbol_from_low_ms
+from atri_sangam.collectors.wwvb import (
+    Symbol,
+    _DOY,
+    _HOUR,
+    _MINUTE,
+    _YEAR,
+    decode_frame,
+    symbol_from_low_ms,
+)
 from atri_sangam.exceptions import WwvbDecodeError
 
 
@@ -24,3 +34,64 @@ class TestSymbolFromLowMs:
             symbol_from_low_ms(350)
         with pytest.raises(WwvbDecodeError):
             symbol_from_low_ms(1000)
+
+
+def encode_frame(minute: int, hour: int, doy: int, year2: int) -> list[Symbol]:
+    """Build a 60-symbol WWVB frame (test helper, independent of decode_frame)."""
+    frame = [Symbol.ZERO] * 60
+    for i in (0, 9, 19, 29, 39, 49, 59):
+        frame[i] = Symbol.MARKER
+
+    def put(value: int, field) -> None:
+        for weight, idx in field:
+            if value >= weight:
+                frame[idx] = Symbol.ONE
+                value -= weight
+
+    put(minute, _MINUTE)
+    put(hour, _HOUR)
+    put(doy, _DOY)
+    put(year2, _YEAR)
+    return frame
+
+
+class TestDecodeFrame:
+    def test_decodes_known_utc(self):
+        # 2026-07-18 is day-of-year 199; the frame encodes the top of the minute.
+        frame = encode_frame(minute=0, hour=12, doy=199, year2=26)
+        assert decode_frame(frame) == datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+
+    def test_decodes_nonzero_minute_hour(self):
+        frame = encode_frame(minute=59, hour=23, doy=1, year2=26)
+        assert decode_frame(frame) == datetime(2026, 1, 1, 23, 59, tzinfo=timezone.utc)
+
+    def test_wrong_length_raises(self):
+        with pytest.raises(WwvbDecodeError):
+            decode_frame([Symbol.MARKER] * 59)
+
+    def test_missing_marker_raises(self):
+        frame = encode_frame(0, 12, 199, 26)
+        frame[9] = Symbol.ZERO  # P1 marker corrupted
+        with pytest.raises(WwvbDecodeError):
+            decode_frame(frame)
+
+    def test_nonzero_reserved_raises(self):
+        frame = encode_frame(0, 12, 199, 26)
+        frame[4] = Symbol.ONE  # reserved-zero second 4
+        with pytest.raises(WwvbDecodeError):
+            decode_frame(frame)
+
+    def test_marker_in_data_position_raises(self):
+        frame = encode_frame(0, 12, 199, 26)
+        frame[1] = Symbol.MARKER  # a data bit can't be a marker
+        with pytest.raises(WwvbDecodeError):
+            decode_frame(frame)
+
+    def test_out_of_range_hour_raises(self):
+        # Force hour = 20+8 = 28 (invalid) via the hour bits directly.
+        frame = encode_frame(0, 0, 199, 26)
+        for weight, idx in _HOUR:
+            if weight in (20, 8):
+                frame[idx] = Symbol.ONE
+        with pytest.raises(WwvbDecodeError):
+            decode_frame(frame)
