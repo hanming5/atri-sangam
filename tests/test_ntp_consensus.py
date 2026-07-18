@@ -36,6 +36,19 @@ class TestMarzullo:
     def test_empty_returns_none(self):
         assert marzullo([], quorum=2) is None
 
+    def test_empty_with_zero_quorum_returns_none(self):
+        # No candidates at all must never raise, even for quorum=0.
+        assert marzullo([], quorum=0) is None
+
+    def test_inverted_interval_does_not_crash(self):
+        # A negative-delay responder can produce an inverted interval
+        # (lo > hi). marzullo must normalize it rather than crash or
+        # silently corrupt the overlap count. The two honest servers at
+        # [-0.5, 0.5] should still form quorum.
+        ivs = [Interval(1, -1), Interval(-0.5, 0.5), Interval(-0.5, 0.5)]
+        agreed = marzullo(ivs, quorum=2)
+        assert agreed == Interval(-0.5, 0.5)
+
 
 class FakeClient:
     """SntpClient double: returns a preset NtpResult, or raises a preset error."""
@@ -104,3 +117,28 @@ class TestMultiNtpCollector:
     def test_min_agreement_out_of_range(self):
         with pytest.raises(ConfigError):
             MultiNtpCollector([FakeClient(5.0), FakeClient(5.0)], min_agreement=3)
+
+    def test_negative_delay_server_dropped_round_still_succeeds(self):
+        # A negative round-trip delay is physically impossible (server-influenced
+        # timestamps passed anti-spoof checks but produced an inverted interval).
+        # The collector must drop it as an honest exclusion, not let it corrupt
+        # or crash the consensus — three honest servers still form quorum=3.
+        clients = [
+            FakeClient(5.0),
+            FakeClient(5.02),
+            FakeClient(4.98),
+            FakeClient(5.0, delay=-1.0),
+        ]
+        c = MultiNtpCollector(clients, time_func=lambda: 1000.0)
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(5.0, abs=0.05)
+        assert consensus.timestamp == 1000.0
+
+    def test_unanimity_boundary_min_agreement_equals_n(self):
+        # min_agreement == len(clients) is the strictest valid quorum; all
+        # clients must agree for the round to succeed.
+        clients = [FakeClient(5.0), FakeClient(5.01), FakeClient(4.99)]
+        c = MultiNtpCollector(clients, min_agreement=len(clients), time_func=lambda: 42.0)
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(5.0, abs=0.02)
+        assert consensus.timestamp == 42.0

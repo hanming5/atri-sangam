@@ -44,8 +44,11 @@ def marzullo(intervals: Sequence[Interval], quorum: int) -> Interval | None:
     """
     edges: list[tuple[float, int]] = []
     for iv in intervals:
-        edges.append((iv.lo, -1))  # interval start
-        edges.append((iv.hi, +1))  # interval end
+        # Normalize in case an inverted interval (lo > hi) slipped through —
+        # e.g. from a caller that built one off a negative round-trip delay.
+        lo, hi = sorted((iv.lo, iv.hi))
+        edges.append((lo, -1))  # interval start
+        edges.append((hi, +1))  # interval end
     # At equal positions, starts (-1) sort before ends (+1) so that touching
     # intervals count as overlapping at the shared endpoint.
     edges.sort(key=lambda e: (e[0], e[1]))
@@ -63,7 +66,7 @@ def marzullo(intervals: Sequence[Interval], quorum: int) -> Interval | None:
             elif count == best:
                 best_intervals.append(seg)
 
-    if best < quorum:
+    if best < quorum or not best_intervals:
         return None
     return min(best_intervals, key=lambda iv: iv.hi - iv.lo)
 
@@ -125,6 +128,14 @@ class MultiNtpCollector:
                 result = client.query()
             except (CollectorTimeout, NtpQueryError) as exc:
                 logger.warning("NTP server dropped from consensus round: %s", exc)
+                continue
+            if result.delay_s < 0:
+                logger.warning(
+                    "NTP server dropped from consensus round: negative round-trip "
+                    "delay %.6fs from %s",
+                    result.delay_s,
+                    result.server,
+                )
                 continue
             offsets.append(result.offset_s)
             half = result.delay_s / 2.0
