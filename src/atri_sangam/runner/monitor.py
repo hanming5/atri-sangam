@@ -73,13 +73,13 @@ class Monitor:
                 self._engine.ingest(sample)
             gps_time = next((s for s in samples if s.channel == CH_GPS_TIME), None)
             if gps_time is not None:
-                # Update the holdover model first, then compute residual against
-                # the now-ready model if it has enough points.
-                self._holdover.update(gps_time.timestamp, gps_time.value)
+                # Residual against the PRE-update model, so a jump surfaces
+                # before it pollutes the drift fit.
                 if self._holdover.ready:
                     self._engine.ingest(
                         self._holdover.residual_sample(gps_time.timestamp, gps_time.value)
                     )
+                self._holdover.update(gps_time.timestamp, gps_time.value)
 
     def _ntp_step(self) -> None:
         """Poll NTP once and ingest the resulting sample(s)."""

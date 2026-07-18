@@ -45,16 +45,20 @@ class TestRunnerConfig:
 
 
 class TestNmeaStep:
-    def test_ingests_gps_samples_and_derives_holdover(self):
+    def test_derives_holdover_residual_pre_update(self):
         engine, mon = build()
-        # First RMC: gps samples ingested; holdover not ready yet (1 point).
         sim = NmeaSimulator(SITE, START, seed=1)
-        lines = [f.rmc for f in sim.frames(3.0, Clean()) if f.rmc]
+        lines = [f.rmc for f in sim.frames(4.0, Clean()) if f.rmc]
+        # Step 1: 1 holdover point → not ready → no residual.
         mon._nmea_step(lines[0], local_unix_time=START.timestamp())
         assert engine.status()[CH_GPS_TIME]["samples"] == 1
-        assert CH_HOLDOVER not in engine.status()  # needs >= 2 points
-        # Second RMC at a later local time → holdover now ready, residual ingested.
+        assert CH_HOLDOVER not in engine.status()
+        # Step 2: model reaches 2 points only AFTER this step; residual is
+        # computed PRE-update, so the holdover channel is still absent here.
         mon._nmea_step(lines[1], local_unix_time=START.timestamp() + 1.0)
+        assert CH_HOLDOVER not in engine.status()
+        # Step 3: model was ready at entry (2 points) → residual ingested now.
+        mon._nmea_step(lines[2], local_unix_time=START.timestamp() + 2.0)
         assert CH_HOLDOVER in engine.status()
 
     def test_bad_line_is_dropped_not_raised(self):
