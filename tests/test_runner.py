@@ -170,3 +170,30 @@ class TestMonitorIntegration:
         gps_time_alarms = [a for a in store.alarms() if a.channel == CH_GPS_TIME]
         assert gps_time_alarms, "a growing time spoof must alarm on gps_time_offset"
         store.close()
+
+
+class TestCli:
+    def test_build_monitor_from_sim_args_wires_a_runnable_monitor(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args([
+            "--source", "sim", "--scenario", "clean", "--sim-duration", "5",
+            "--lat", "51.5", "--lon", "0.0", "--alt-m", "10", "--db", ":memory:",
+        ])
+        mon, store = build_monitor(args)
+        mon.start()
+        assert mon.source_exhausted.wait(timeout=5.0)
+        mon.stop()
+        assert len(store.samples(CH_GPS_TIME)) == 5
+        store.close()
+
+    def test_rejects_unknown_scenario(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+        from atri_sangam.exceptions import ConfigError
+
+        args = build_args([
+            "--source", "sim", "--scenario", "nope",
+            "--lat", "51.5", "--lon", "0.0",
+        ])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
