@@ -8,7 +8,7 @@ stays flat, so the second stream catches it.
 from __future__ import annotations
 
 from atri_sangam.compare import CompareRow, run_comparison
-from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME
+from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME, CH_ROUGHTIME_TIME
 
 
 class TestRunComparison:
@@ -47,3 +47,19 @@ class TestRunComparison:
         _, rows = run_comparison("clean", 30.0, ntp_offset_fn=lambda _now: 2.0)
         ntp_vals = [r.ntp_time_offset for r in rows if r.ntp_time_offset is not None]
         assert ntp_vals and all(abs(v - 2.0) < 1e-9 for v in ntp_vals)
+
+
+class TestRoughtimeStream:
+    def test_time_walk_roughtime_stays_clean_like_ntp(self):
+        engine, rows = run_comparison("time_walk", 180.0)
+        status = engine.status()
+        assert status[CH_GPS_TIME]["alarms"] > 0        # GPS spoof caught
+        assert status[CH_NTP_TIME]["alarms"] == 0       # NTP holds
+        assert status[CH_ROUGHTIME_TIME]["alarms"] == 0  # Roughtime holds
+        # the row carries the third series
+        assert any(r.roughtime_time_offset is not None for r in rows)
+
+    def test_roughtime_stream_stays_flat(self):
+        _, rows = run_comparison("time_walk", 180.0)
+        vals = [r.roughtime_time_offset for r in rows if r.roughtime_time_offset is not None]
+        assert vals and all(abs(v) < 0.05 for v in vals)

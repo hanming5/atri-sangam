@@ -46,6 +46,10 @@ class NtpQueryError(CollectorError):
     """An SNTP exchange failed or the response packet was invalid."""
 
 
+class RoughtimeError(CollectorError):
+    """A Roughtime response was malformed or failed cryptographic verification."""
+
+
 class WwvbDecodeError(CollectorError):
     """A WWVB pulse width or time-code frame was invalid."""
 

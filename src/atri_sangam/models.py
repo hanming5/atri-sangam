@@ -22,6 +22,7 @@ CH_NTP_TIME = "ntp_time_offset"        # seconds: NTP server minus local clock
 CH_HOLDOVER = "holdover_residual"      # seconds: observed offset minus drift model
 CH_SOLAR = "solar_elevation_residual"  # degrees: observed minus predicted elevation
 CH_WWVB_TIME = "wwvb_time_offset"       # seconds: WWVB radio UTC minus local clock
+CH_ROUGHTIME_TIME = "roughtime_time_offset"  # seconds: Roughtime midpoint minus local clock
 CH_NTP_SPREAD = "ntp_consensus_spread"  # seconds: max deviation of any server from NTP consensus
 
 

@@ -107,6 +107,15 @@ holdover from the GPS time offset, and persists samples + alarms to SQLite.
 time channel — omit it entirely for an air-gapped site. A sample systemd unit
 is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
 
+**Roughtime (cryptographically-verified network time)** is available as a third
+stream in the `atri-sangam-compare` demo, verifying Ed25519 signatures and Merkle
+proofs — immunity to network MITM. Requires the `[roughtime]` extra:
+```bash
+pip install -e .[roughtime]
+atri-sangam-compare --scenario time_walk   # GPS diverges, NTP + Roughtime hold
+```
+Daemon CLI wiring (`--roughtime-server`) is a follow-up.
+
 ## Deploying at your own site
 
 1. **Survey your antenna.** Average a day of fixes from a healthy receiver
@@ -157,6 +166,8 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
 - WWVB (60 kHz) receiver channel — auditable time-code **decoder + `wwvb_time_offset`
   channel implemented** (`collectors/wwvb.py`); **edge-record source + `--wwvb-edge-source`
   CLI wiring implemented**; native GPIO backend remains a thin user script
+- Roughtime network time channel — cryptographically-verified time via Ed25519 **`roughtime_time_offset`
+  channel + RFC-compliant codec implemented** (`collectors/roughtime*.py`); **third stream in `atri-sangam-compare` implemented**; daemon `--roughtime-server` CLI wiring is a follow-up
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
 - ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`
