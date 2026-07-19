@@ -90,8 +90,11 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="the server's long-term Ed25519 public key (base64, 32 bytes). "
         "Required with --roughtime-server.",
     )
-    p.add_argument("--roughtime-port", type=int, default=2002)
-    p.add_argument("--roughtime-poll-s", type=float, default=300.0)
+    p.add_argument("--roughtime-port", type=int, default=2002, help="Roughtime UDP port (default 2002)")
+    p.add_argument(
+        "--roughtime-poll-s", type=float, default=300.0,
+        help="seconds between Roughtime polls (default 300; keep it gentle)",
+    )
     return p.parse_args(argv)
 
 
