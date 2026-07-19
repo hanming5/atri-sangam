@@ -21,7 +21,7 @@ from typing import Callable
 from .collectors.gps import GpsSampleFactory
 from .config import MonitorConfig, SiteConfig
 from .discrepancy.engine import DiscrepancyEngine
-from .models import CH_GPS_TIME, CH_NTP_TIME, Sample
+from .models import CH_GPS_TIME, CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
 from .simulators.nmea_sim import Clean, NmeaSimulator, TimeWalk
 from .storage.store import SqliteStore
 
@@ -46,6 +46,7 @@ class CompareRow:
         t: Seconds since the run start.
         gps_time_offset: Latest ``gps_time_offset`` value (or ``None``).
         ntp_time_offset: Latest ``ntp_time_offset`` value (or ``None``).
+        roughtime_time_offset: Latest ``roughtime_time_offset`` value (or ``None``).
         gps_status: ``gps_time_offset`` channel status (``ok``/``alarm``/``stale``).
         ntp_status: ``ntp_time_offset`` channel status.
     """
@@ -53,6 +54,7 @@ class CompareRow:
     t: float
     gps_time_offset: float | None
     ntp_time_offset: float | None
+    roughtime_time_offset: float | None
     gps_status: str
     ntp_status: str
 
@@ -67,16 +69,19 @@ def run_comparison(
     duration_s: float = 180.0,
     *,
     ntp_offset_fn: Callable[[float], float] | None = None,
+    roughtime_offset_fn: Callable[[float], float] | None = None,
     ntp_poll_s: float = 10.0,
     seed: int = 0,
     store: SqliteStore | None = None,
 ) -> tuple[DiscrepancyEngine, list[CompareRow]]:
-    """Replay simulated GPS plus an independent NTP stream through the engine.
+    """Replay simulated GPS plus independent NTP and Roughtime streams through the engine.
 
     Args:
         scenario: ``"clean"`` or ``"time_walk"``.
         duration_s: Simulated span.
         ntp_offset_fn: ``(now) -> offset_s`` for the NTP stream; defaults to an
+            honest, seeded reference near zero.
+        roughtime_offset_fn: ``(now) -> offset_s`` for the Roughtime stream; defaults to an
             honest, seeded reference near zero.
         ntp_poll_s: Simulated seconds between NTP samples.
         seed: RNG seed (simulator + NTP noise).
@@ -94,6 +99,7 @@ def run_comparison(
         )
     rng = random.Random(seed)
     ntp_offset_fn = ntp_offset_fn or _honest_ntp(rng)
+    roughtime_offset_fn = roughtime_offset_fn or _honest_ntp(rng)
 
     engine = DiscrepancyEngine(MonitorConfig(site=_SITE), store=store)
     gps = GpsSampleFactory(_SITE)
@@ -114,6 +120,9 @@ def run_comparison(
             engine.ingest(
                 Sample(CH_NTP_TIME, frame.true_unix_time, ntp_offset_fn(frame.true_unix_time))
             )
+            engine.ingest(
+                Sample(CH_ROUGHTIME_TIME, frame.true_unix_time, roughtime_offset_fn(frame.true_unix_time))
+            )
             next_ntp += ntp_poll_s
         engine.check_staleness(frame.true_unix_time)
 
@@ -123,6 +132,7 @@ def run_comparison(
                 t=t,
                 gps_time_offset=_last(status, CH_GPS_TIME),
                 ntp_time_offset=_last(status, CH_NTP_TIME),
+                roughtime_time_offset=_last(status, CH_ROUGHTIME_TIME),
                 gps_status=_stat(status, CH_GPS_TIME),
                 ntp_status=_stat(status, CH_NTP_TIME),
             )
@@ -158,32 +168,34 @@ def _print_report(scenario: str, rows: list[CompareRow], engine: DiscrepancyEngi
     status = engine.status()
     gps_alarms = status.get(CH_GPS_TIME, {}).get("alarms", 0)
     ntp_alarms = status.get(CH_NTP_TIME, {}).get("alarms", 0)
+    roughtime_alarms = status.get(CH_ROUGHTIME_TIME, {}).get("alarms", 0)
     first_gps_alarm = next(
         (a.timestamp for a in engine.alarms if a.channel == CH_GPS_TIME), None
     )
     start_ts = _START.timestamp()
 
-    print(f"\nTwo-stream comparison — scenario: {scenario}")
-    print("  stream A: simulated GPS   stream B: independent NTP (injected, honest)\n")
-    print(f"  {'t(s)':>5}  {'gps_time_offset':>16}  {'ntp_time_offset':>16}")
-    print(f"  {'-' * 5}  {'-' * 16}  {'-' * 16}")
+    print(f"\nThree-stream comparison — scenario: {scenario}")
+    print("  stream A: simulated GPS   stream B: independent NTP (injected, honest)   stream C: Roughtime (injected, honest)\n")
+    print(f"  {'t(s)':>5}  {'gps_time_offset':>16}  {'ntp_time_offset':>16}  {'roughtime_time_offset':>18}")
+    print(f"  {'-' * 5}  {'-' * 16}  {'-' * 16}  {'-' * 18}")
     step = max(1, len(rows) // 12)
     for row in rows[::step]:
         gps = "     -" if row.gps_time_offset is None else f"{row.gps_time_offset:+.3f}"
         ntp = "     -" if row.ntp_time_offset is None else f"{row.ntp_time_offset:+.3f}"
+        roughtime = "     -" if row.roughtime_time_offset is None else f"{row.roughtime_time_offset:+.3f}"
         gflag = " ALARM" if row.gps_status == "alarm" else ""
         nflag = " ALARM" if row.ntp_status == "alarm" else ""
-        print(f"  {row.t:5.0f}  {gps:>10}{gflag:<6}  {ntp:>10}{nflag:<6}")
+        print(f"  {row.t:5.0f}  {gps:>10}{gflag:<6}  {ntp:>10}{nflag:<6}  {roughtime:>12}")
 
-    print(f"\n  GPS alarms: {gps_alarms}   NTP alarms: {ntp_alarms}")
-    if gps_alarms and not ntp_alarms:
+    print(f"\n  GPS alarms: {gps_alarms}   NTP alarms: {ntp_alarms}   Roughtime alarms: {roughtime_alarms}")
+    if gps_alarms and not ntp_alarms and not roughtime_alarms:
         when = "" if first_gps_alarm is None else f" (first at t={first_gps_alarm - start_ts:.0f}s)"
         print(
-            f"  => the independent NTP channel caught the GPS spoof{when}: "
-            "GPS diverged, NTP held.\n"
+            f"  => the independent NTP and Roughtime channels caught the GPS spoof{when}: "
+            "GPS diverged, NTP and Roughtime held.\n"
         )
-    elif not gps_alarms and not ntp_alarms:
-        print("  => both streams clean — no divergence, no false alarms.\n")
+    elif not gps_alarms and not ntp_alarms and not roughtime_alarms:
+        print("  => all streams clean — no divergence, no false alarms.\n")
     else:
         print("  => see alarms above.\n")
 
