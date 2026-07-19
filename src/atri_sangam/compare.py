@@ -99,7 +99,9 @@ def run_comparison(
         )
     rng = random.Random(seed)
     ntp_offset_fn = ntp_offset_fn or _honest_ntp(rng)
-    roughtime_offset_fn = roughtime_offset_fn or _honest_ntp(rng)
+    # A genuinely independent RNG so the third stream is not statistically
+    # correlated with NTP — the demo's whole point is *independent* streams.
+    roughtime_offset_fn = roughtime_offset_fn or _honest_ntp(random.Random(seed + 1))
 
     engine = DiscrepancyEngine(MonitorConfig(site=_SITE), store=store)
     gps = GpsSampleFactory(_SITE)
