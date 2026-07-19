@@ -37,6 +37,10 @@ class Monitor:
         holdover: Local-clock holdover model, driven off the GPS time offset.
         ntp_collector: Optional collector whose ``collect()`` returns a
             ``Sample`` or ``list[Sample]``. ``None`` disables NTP polling.
+        wwvb_collector: Optional collector whose ``collect()`` returns a WWVB time
+            Sample. ``None`` disables WWVB polling.
+        roughtime_collector: Optional collector whose ``collect()`` returns a
+            Roughtime time-offset Sample. ``None`` disables Roughtime polling.
         config: Cadences and shutdown timeout.
         time_func: Clock for sample/staleness timestamps (injectable).
     """
@@ -50,6 +54,7 @@ class Monitor:
         *,
         ntp_collector=None,
         wwvb_collector=None,
+        roughtime_collector=None,
         config: RunnerConfig = RunnerConfig(),
         time_func: Callable[[], float] = time.time,
     ) -> None:
@@ -59,6 +64,7 @@ class Monitor:
         self._holdover = holdover
         self._ntp = ntp_collector
         self._wwvb = wwvb_collector
+        self._roughtime = roughtime_collector
         self._config = config
         self._time = time_func
         self._lock = threading.Lock()
@@ -102,6 +108,18 @@ class Monitor:
             for sample in samples:
                 self._engine.ingest(sample)
 
+    def _roughtime_step(self) -> None:
+        """Poll Roughtime once and ingest the verified-time sample."""
+        if self._roughtime is None:
+            return
+        try:
+            sample = self._roughtime.collect()
+        except CollectorError as exc:  # timeout or verification/parse failure
+            logger.warning("Roughtime poll failed: %s", exc)
+            return
+        with self._lock:
+            self._engine.ingest(sample)
+
     def _staleness_step(self, now: float) -> None:
         """Sweep for silent channels."""
         with self._lock:
@@ -144,6 +162,11 @@ class Monitor:
             self._ntp_step()
             self._stop.wait(self._config.ntp_poll_s)
 
+    def _roughtime_loop(self) -> None:
+        while not self._stop.is_set():
+            self._roughtime_step()
+            self._stop.wait(self._config.roughtime_poll_s)
+
     def _staleness_loop(self) -> None:
         while not self._stop.wait(self._config.staleness_check_s):
             self._staleness_step(self._time())
@@ -174,6 +197,10 @@ class Monitor:
         if self._wwvb is not None:
             self._threads.append(
                 threading.Thread(target=self._wwvb_loop, name="wwvb", daemon=True)
+            )
+        if self._roughtime is not None:
+            self._threads.append(
+                threading.Thread(target=self._roughtime_loop, name="roughtime", daemon=True)
             )
         self._threads.append(
             threading.Thread(target=self._staleness_loop, name="staleness", daemon=True)

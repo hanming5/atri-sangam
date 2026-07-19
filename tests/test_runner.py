@@ -25,7 +25,7 @@ SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0, altitude_m=10.
 START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
 
 
-def build(engine=None, *, ntp_collector=None, time_func=None):
+def build(engine=None, *, ntp_collector=None, roughtime_collector=None, time_func=None):
     engine = engine or DiscrepancyEngine(MonitorConfig(site=SITE))
     mon = Monitor(
         engine=engine,
@@ -33,7 +33,8 @@ def build(engine=None, *, ntp_collector=None, time_func=None):
         gps_factory=GpsSampleFactory(SITE),
         holdover=HoldoverModel(window=50),
         ntp_collector=ntp_collector,
-        config=RunnerConfig(ntp_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
+        roughtime_collector=roughtime_collector,
+        config=RunnerConfig(ntp_poll_s=0.01, roughtime_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
         time_func=time_func or (lambda: 1000.0),
     )
     return engine, mon
@@ -305,6 +306,46 @@ class TestWwvbRunner:
         assert mon.wwvb_exhausted.wait(timeout=5.0)
         mon.stop()
         assert engine.status()[CH_WWVB_TIME]["samples"] == 2
+
+
+class TestRoughtimeRunner:
+    def test_roughtime_step_ingests_sample(self):
+        from atri_sangam.models import CH_ROUGHTIME_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _StubCollector(Sample(CH_ROUGHTIME_TIME, 1000.0, 0.003))
+        mon._roughtime_step()
+        assert engine.status()[CH_ROUGHTIME_TIME]["samples"] == 1
+
+    def test_roughtime_step_swallows_collector_error(self):
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _FailingCollector(CollectorTimeout("roughtime down"))
+        mon._roughtime_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_roughtime_step_noop_when_disabled(self):
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        assert mon._roughtime is None
+        mon._roughtime_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_roughtime_thread_spawned_only_when_enabled(self):
+        from atri_sangam.models import CH_ROUGHTIME_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _StubCollector(Sample(CH_ROUGHTIME_TIME, 1000.0, 0.003))
+        mon.start()
+        try:
+            names = {t.name for t in mon._threads}
+            assert "roughtime" in names
+        finally:
+            mon.stop()
+        # at least one poll happened within the 0.01s cadence before stop
+        assert engine.status()[CH_ROUGHTIME_TIME]["samples"] >= 1
 
 
 class TestWwvbCli:
