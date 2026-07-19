@@ -48,6 +48,15 @@ class TestRunnerConfig:
         with pytest.raises(ConfigError):
             RunnerConfig(staleness_check_s=-1.0)
 
+    def test_rejects_nonpositive_roughtime_poll(self):
+        from atri_sangam.exceptions import ConfigError
+
+        with pytest.raises(ConfigError):
+            RunnerConfig(roughtime_poll_s=0.0)
+
+    def test_roughtime_poll_defaults_to_300(self):
+        assert RunnerConfig().roughtime_poll_s == 300.0
+
 
 class TestNmeaStep:
     def test_derives_holdover_residual_pre_update(self):
