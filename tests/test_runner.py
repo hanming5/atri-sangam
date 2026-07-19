@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import threading
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -318,5 +319,44 @@ class TestWwvbCli:
             "--db", ":memory:", "--wwvb-edge-source", str(edge_file),
         ]))
         assert isinstance(mon._wwvb, WwvbCollector)
-        mon._wwvb.close()
+        mon._wwvb.close()  # lazy open means edges() was never called: safe no-op
         store.close()
+
+    def test_missing_wwvb_edge_source_path_raises_config_error(self, tmp_path):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        missing = tmp_path / "does-not-exist.edges"
+        args = build_args([
+            "--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0",
+            "--db", ":memory:", "--wwvb-edge-source", str(missing),
+        ])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+
+class _SlowCloseWwvbCollector:
+    """WwvbCollector double whose close() would block for a long time.
+
+    Mirrors a file-backed EdgeRecordSource close hanging on a buffered-reader
+    lock while the reader thread is blocked in readline(). Monitor.stop() must
+    not call this, so stop() must return quickly regardless.
+    """
+
+    def collect(self):
+        raise CollectorTimeout("edge stream ended")  # thread exits immediately
+
+    def close(self):
+        time.sleep(30)
+
+
+class TestMonitorStopDoesNotHangOnWwvbClose:
+    def test_stop_returns_quickly_even_if_wwvb_close_would_block(self):
+        _, mon = build()
+        mon._wwvb = _SlowCloseWwvbCollector()
+        mon.start()
+        assert mon.wwvb_exhausted.wait(timeout=5.0)
+        started = time.monotonic()
+        mon.stop()
+        elapsed = time.monotonic() - started
+        assert elapsed < 5.0, f"stop() took {elapsed}s — Monitor.stop() must not call the WWVB close()"

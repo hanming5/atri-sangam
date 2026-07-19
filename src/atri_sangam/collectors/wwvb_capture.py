@@ -30,13 +30,25 @@ class EdgeRecordSource:
     serial device.
 
     Args:
-        stream: A text stream (iterable of lines, with ``close()``).
+        stream: A text stream (iterable of lines, with ``close()``). Mutually
+            exclusive with ``opener``.
+        opener: A zero-arg callable returning a text stream, invoked lazily on
+            the first :meth:`edges` call rather than at construction. Use this
+            for a source whose ``open()`` blocks (e.g. reading a FIFO blocks
+            until a writer connects) so the block happens on the reader thread
+            instead of during wiring/startup. Mutually exclusive with
+            ``stream``.
     """
 
-    def __init__(self, stream) -> None:
+    def __init__(self, stream=None, *, opener=None) -> None:
+        if (stream is None) == (opener is None):
+            raise ValueError("EdgeRecordSource needs exactly one of stream or opener")
         self._stream = stream
+        self._opener = opener
 
     def edges(self) -> Iterator[tuple[float, bool]]:
+        if self._stream is None:
+            self._stream = self._opener()  # deferred open (may block on a FIFO writer)
         for line in self._stream:
             parts = line.split()
             if len(parts) != 2:
@@ -51,6 +63,8 @@ class EdgeRecordSource:
             yield ts, parts[1] == "1"
 
     def close(self) -> None:
+        if self._stream is None:
+            return  # opener path, never opened — nothing to close
         try:
             self._stream.close()
         except OSError:  # pragma: no cover - close failures are non-fatal

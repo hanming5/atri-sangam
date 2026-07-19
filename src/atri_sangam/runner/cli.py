@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 from datetime import datetime, timezone
 
 from ..collectors.gps import GpsSampleFactory
@@ -121,8 +122,11 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
     ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
     wwvb_collector = None
     if args.wwvb_edge_source is not None:
-        stream = open(args.wwvb_edge_source, "r", encoding="ascii", errors="replace")
-        wwvb_collector = WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(stream)))
+        path = args.wwvb_edge_source
+        if not os.path.exists(path):
+            raise ConfigError(f"--wwvb-edge-source path does not exist: {path!r}")
+        opener = lambda: open(path, "r", encoding="ascii", errors="replace")  # noqa: E731
+        wwvb_collector = WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(opener=opener)))
     config = RunnerConfig(ntp_poll_s=args.ntp_poll_s, staleness_check_s=args.staleness_check_s)
     monitor = Monitor(
         engine=engine,

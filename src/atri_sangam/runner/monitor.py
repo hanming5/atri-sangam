@@ -185,11 +185,15 @@ class Monitor:
         """Signal all threads to stop and join them (idempotent)."""
         self._stop.set()
         if self._source is not None:
-            self._source.close()  # unblock a blocking source read
-        if self._wwvb is not None:
-            close = getattr(self._wwvb, "close", None)
-            if close is not None:
-                close()  # unblock a blocked WWVB read
+            self._source.close()  # unblock a blocking source read (socket/serial: safe)
+        # Deliberately do NOT close the WWVB collector here. Unlike a socket or
+        # serial fd, closing a file-backed reader (a plain file object wrapping
+        # a FIFO) from another thread while the WWVB thread is blocked in
+        # readline() does not interrupt that read — it instead blocks the
+        # caller (us) on the buffered-reader lock, hanging shutdown. The WWVB
+        # thread is a daemon; the join(timeout=...) below plus process exit on
+        # SIGINT/SIGTERM are the backstop, same contract already accepted for
+        # gpsd/serial sources.
         for t in self._threads:
             t.join(timeout=self._config.join_timeout_s)
         self._threads = []

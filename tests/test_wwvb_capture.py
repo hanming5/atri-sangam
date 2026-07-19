@@ -29,6 +29,37 @@ class TestEdgeRecordSource:
         src.close()
         assert stream.closed
 
+    def test_opener_is_lazy_and_called_once_on_first_edges_call(self):
+        calls = {"n": 0}
+
+        def opener():
+            calls["n"] += 1
+            return io.StringIO("1000.0 1\n1000.2 0\n")
+
+        src = EdgeRecordSource(opener=opener)
+        assert calls["n"] == 0  # not called at construction
+
+        edges = list(src.edges())
+        assert calls["n"] == 1  # called on first edges() iteration
+        assert edges == [(1000.0, True), (1000.2, False)]
+
+    def test_close_before_edges_with_opener_is_a_safe_noop(self):
+        calls = {"n": 0}
+
+        def opener():
+            calls["n"] += 1
+            return io.StringIO("")
+
+        src = EdgeRecordSource(opener=opener)
+        src.close()  # must not raise
+        assert calls["n"] == 0  # opener never invoked
+
+    def test_requires_exactly_one_of_stream_or_opener(self):
+        with pytest.raises(ValueError):
+            EdgeRecordSource()
+        with pytest.raises(ValueError):
+            EdgeRecordSource(io.StringIO(""), opener=lambda: io.StringIO(""))
+
 
 _LOW_S = {Symbol.ZERO: 0.2, Symbol.ONE: 0.5, Symbol.MARKER: 0.8}
 
