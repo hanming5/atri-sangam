@@ -239,3 +239,59 @@ class TestNtpWiring:
         )
         with pytest.raises(ConfigError):
             build_monitor(args)
+
+
+class _StubWwvbCollector:
+    """WwvbCollector double: yields preset samples, then raises CollectorTimeout."""
+
+    def __init__(self, samples):
+        self._samples = list(samples)
+        self.closed = False
+
+    def collect(self):
+        from atri_sangam.exceptions import CollectorTimeout
+
+        if self._samples:
+            return self._samples.pop(0)
+        raise CollectorTimeout("edge stream ended")
+
+    def close(self):
+        self.closed = True
+
+
+class TestWwvbRunner:
+    def test_wwvb_step_ingests_sample(self):
+        from atri_sangam.models import CH_WWVB_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._wwvb = _StubWwvbCollector([Sample(CH_WWVB_TIME, 1000.0, 0.4)])
+        mon._wwvb_step()
+        assert engine.status()[CH_WWVB_TIME]["samples"] == 1
+
+    def test_wwvb_step_swallows_collector_error(self):
+        from atri_sangam.exceptions import NtpQueryError
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+
+        class _Failing:
+            def collect(self):
+                raise NtpQueryError("boom")
+
+        mon._wwvb = _Failing()
+        mon._wwvb_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_wwvb_thread_drains_and_exhausts(self):
+        from atri_sangam.models import CH_WWVB_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._wwvb = _StubWwvbCollector(
+            [Sample(CH_WWVB_TIME, 1000.0, 0.4), Sample(CH_WWVB_TIME, 1060.0, 0.4)]
+        )
+        mon.start()
+        assert mon.wwvb_exhausted.wait(timeout=5.0)
+        mon.stop()
+        assert engine.status()[CH_WWVB_TIME]["samples"] == 2
