@@ -398,6 +398,11 @@ class TestRoughtimeCli:
         store.close()
 
     def test_server_and_pubkey_wire_collector(self):
+        # Building the collector resolves the Ed25519 verifier eagerly (fail-fast),
+        # so this happy path needs the optional [roughtime] extra. CI runs without
+        # it — skip there, matching the guard used in test_roughtime.py. The
+        # fail-fast tests below need no extra (they raise before default_verify()).
+        pytest.importorskip("cryptography")
         from atri_sangam.collectors.roughtime import RoughtimeCollector
         from atri_sangam.runner.cli import build_args, build_monitor
 
