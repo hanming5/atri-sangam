@@ -12,11 +12,15 @@ Spec: ``openspec/specs/roughtime-time/spec.md``.
 from __future__ import annotations
 
 import hashlib
+import os
+import socket
 import struct
+import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
-from ..exceptions import RoughtimeError
+from ..exceptions import CollectorTimeout, RoughtimeError
+from ..models import CH_ROUGHTIME_TIME, Sample
 
 # 4-byte tag names (short names are null- or 0xff-padded, per the wire format).
 T_SIG = b"SIG\x00"
@@ -183,3 +187,109 @@ def verify_response(
         raise RoughtimeError("midpoint outside certificate validity window")
 
     return RoughtimeResult(midpoint_unix_s=midp / 1e6, radius_s=radi / 1e6)
+
+
+def build_request(nonce: bytes, *, pad_to: int = 1024) -> bytes:
+    """Build a padded Roughtime request carrying ``nonce`` (>= ``pad_to`` bytes)."""
+    body = build_message({T_NONC: nonce, T_PAD: b""})
+    if len(body) < pad_to:
+        pad_len = ((pad_to - len(body)) + 3) & ~3  # keep 4-byte alignment
+        body = build_message({T_NONC: nonce, T_PAD: b"\x00" * pad_len})
+    return body
+
+
+class RoughtimeClient:
+    """One-shot Roughtime client (UDP), mirroring :class:`SntpClient`.
+
+    Args:
+        server: Roughtime server hostname.
+        public_key: The server's long-term Ed25519 public key (32 bytes).
+        port, timeout_s: UDP endpoint + socket timeout.
+        socket_factory: Injectable UDP-socket factory (tests).
+        time_func: Local clock (injectable).
+        verify: ``verify(pubkey, sig, msg) -> bool``. If ``None``, the default
+            Ed25519 verifier is resolved (raises ``ConfigError`` if the
+            ``[roughtime]`` extra is absent) — never a trust-all fallback.
+        nonce_func: Nonce source (injectable; defaults to 32 random bytes).
+    """
+
+    def __init__(
+        self,
+        server: str,
+        public_key: bytes,
+        *,
+        port: int = 2002,
+        timeout_s: float = 2.0,
+        socket_factory=None,
+        time_func=time.time,
+        verify=None,
+        nonce_func=None,
+    ) -> None:
+        self._server = server
+        self._pub = public_key
+        self._port = port
+        self._timeout = timeout_s
+        self._sock_factory = socket_factory or (
+            lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        )
+        self._time = time_func
+        self._verify = verify
+        self._nonce = nonce_func or (lambda: os.urandom(32))
+
+    def query(self) -> RoughtimeResult:
+        """Perform one Roughtime exchange and return the verified timestamp.
+
+        Raises:
+            CollectorTimeout: No reply within the deadline.
+            RoughtimeError: Verification or parse failure.
+            ConfigError: No verifier and the [roughtime] extra is absent.
+        """
+        if self._verify is None:
+            from .roughtime_ed25519 import default_verify
+
+            self._verify = default_verify()
+        nonce = self._nonce()
+        request = build_request(nonce)
+        sock = self._sock_factory()
+        try:
+            sock.settimeout(self._timeout)  # type: ignore[attr-defined]
+            sock.sendto(request, (self._server, self._port))  # type: ignore[attr-defined]
+            data, _addr = sock.recvfrom(4096)  # type: ignore[attr-defined]
+        except socket.timeout as exc:
+            raise CollectorTimeout(
+                f"Roughtime server {self._server} timed out after {self._timeout}s"
+            ) from exc
+        except OSError as exc:
+            raise RoughtimeError(f"Roughtime query to {self._server} failed: {exc}") from exc
+        finally:
+            try:
+                sock.close()  # type: ignore[attr-defined]
+            except OSError:  # pragma: no cover
+                pass
+        return verify_response(data, nonce, self._pub, self._verify)
+
+
+class RoughtimeCollector:
+    """Adapter producing a ``roughtime_time_offset`` sample.
+
+    Args:
+        client: A configured :class:`RoughtimeClient`.
+        time_func: Local clock used to timestamp the sample.
+    """
+
+    channel = CH_ROUGHTIME_TIME
+
+    def __init__(self, client: RoughtimeClient, *, time_func=time.time) -> None:
+        self._client = client
+        self._time = time_func
+
+    def collect(self) -> Sample:
+        """Query once and return the offset sample.
+
+        Raises:
+            CollectorTimeout, RoughtimeError: Propagated so staleness (not fake
+                data) covers the gap.
+        """
+        result = self._client.query()
+        now = self._time()
+        return Sample(self.channel, now, result.midpoint_unix_s - now)

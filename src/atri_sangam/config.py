@@ -147,6 +147,11 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
                 cusum=CusumConfig(k=0.05, h=1.0),
                 max_sample_age_s=150.0,                  # one frame/minute; tolerate ~2 misses
             ),
+            models.CH_ROUGHTIME_TIME: DetectorConfig(
+                step=StepConfig(threshold=0.25),         # ms-class network time
+                cusum=CusumConfig(k=0.01, h=0.3),
+                max_sample_age_s=120.0,
+            ),
         }
     )
 

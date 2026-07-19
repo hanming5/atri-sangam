@@ -158,3 +158,73 @@ class TestMessageCodec:
         data = struct.pack("<I", 2) + struct.pack("<I", 999) + b"AAAA" + b"BBBB" + b"\x00\x00\x00\x00"
         with pytest.raises(RoughtimeError):
             parse_message(data)
+
+
+from atri_sangam.collectors.roughtime import (
+    RoughtimeClient, RoughtimeCollector, build_request,
+)
+from atri_sangam.exceptions import CollectorTimeout
+from atri_sangam.models import CH_ROUGHTIME_TIME
+
+
+class _FakeUdp:
+    def __init__(self, reply, *, timeout=False):
+        self._reply = reply
+        self._timeout = timeout
+        self.sent = None
+        self.closed = False
+
+    def settimeout(self, _t):
+        pass
+
+    def sendto(self, data, _addr):
+        self.sent = data
+
+    def recvfrom(self, _n):
+        if self._timeout:
+            import socket as _s
+            raise _s.timeout("no reply")
+        return self._reply, ("127.0.0.1", 2002)
+
+    def close(self):
+        self.closed = True
+
+
+class TestClient:
+    def test_build_request_is_padded_and_carries_nonce(self):
+        req = build_request(_NONCE)
+        assert len(req) >= 1024
+        assert _NONCE in req
+
+    def test_query_returns_verified_time(self):
+        sock = _FakeUdp(craft_response())
+        client = RoughtimeClient(
+            "test.invalid", _LTK,
+            socket_factory=lambda: sock,
+            verify=_accept_all,
+            nonce_func=lambda: _NONCE,
+        )
+        result = client.query()
+        assert result.midpoint_unix_s == pytest.approx(1_700_000_000.0)
+        assert sock.closed
+
+    def test_timeout_raises(self):
+        client = RoughtimeClient(
+            "test.invalid", _LTK,
+            socket_factory=lambda: _FakeUdp(b"", timeout=True),
+            verify=_accept_all,
+            nonce_func=lambda: _NONCE,
+        )
+        with pytest.raises(CollectorTimeout):
+            client.query()
+
+    def test_collector_emits_offset_sample(self):
+        sock = _FakeUdp(craft_response())
+        client = RoughtimeClient(
+            "test.invalid", _LTK,
+            socket_factory=lambda: sock, verify=_accept_all, nonce_func=lambda: _NONCE,
+        )
+        collector = RoughtimeCollector(client, time_func=lambda: 1_700_000_000.4)
+        sample = collector.collect()
+        assert sample.channel == CH_ROUGHTIME_TIME
+        assert sample.value == pytest.approx(-0.4, abs=1e-6)  # midpoint 1.7e9 minus local 1.7e9+0.4
