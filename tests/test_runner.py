@@ -385,6 +385,59 @@ class TestWwvbCli:
             build_monitor(args)
 
 
+class TestRoughtimeCli:
+    BASE = ["--source", "sim", "--scenario", "clean", "--lat", "51.5",
+            "--lon", "0.0", "--db", ":memory:"]
+    KEY = "gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo="  # decodes to 32 bytes
+
+    def test_no_roughtime_server_disables_channel(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(self.BASE))
+        assert mon._roughtime is None
+        store.close()
+
+    def test_server_and_pubkey_wire_collector(self):
+        from atri_sangam.collectors.roughtime import RoughtimeCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "roughtime.example.org",
+                         "--roughtime-pubkey", self.KEY]
+        ))
+        assert isinstance(mon._roughtime, RoughtimeCollector)
+        store.close()
+
+    def test_server_without_pubkey_raises(self):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args(self.BASE + ["--roughtime-server", "roughtime.example.org"])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+    def test_bad_base64_pubkey_raises(self):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args(self.BASE + ["--roughtime-server", "r.example.org",
+                                       "--roughtime-pubkey", "not!base64!"])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+    def test_wrong_length_pubkey_raises(self):
+        import base64
+
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        short = base64.b64encode(b"tooshort").decode()  # 8 bytes, not 32
+        args = build_args(self.BASE + ["--roughtime-server", "r.example.org",
+                                       "--roughtime-pubkey", short])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+
 class _SlowCloseWwvbCollector:
     """WwvbCollector double whose close() would block for a long time.
 

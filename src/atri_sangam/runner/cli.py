@@ -9,6 +9,8 @@ Spec: ``openspec/specs/runner/spec.md``.
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import logging
 import os
 from datetime import datetime, timezone
@@ -17,6 +19,7 @@ from ..collectors.gps import GpsSampleFactory
 from ..collectors.holdover import HoldoverModel
 from ..collectors.ntp import NtpCollector, SntpClient
 from ..collectors.ntp_consensus import MultiNtpCollector
+from ..collectors.roughtime import RoughtimeClient, RoughtimeCollector
 from ..collectors.wwvb import WwvbCollector
 from ..collectors.wwvb_capture import EdgeRecordSource, WwvbCaptureReceiver
 from ..config import MonitorConfig, SiteConfig
@@ -73,6 +76,22 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="file/FIFO/serial emitting '<ts> <0|1>' WWVB envelope-edge records "
         "(1 = carrier reduced). Omit to run without the WWVB channel.",
     )
+    p.add_argument(
+        "--roughtime-server",
+        default=None,
+        metavar="HOST",
+        help="Roughtime server hostname; enables the cryptographically-verified "
+        "time channel. Requires --roughtime-pubkey. Omit to run without Roughtime.",
+    )
+    p.add_argument(
+        "--roughtime-pubkey",
+        default=None,
+        metavar="BASE64",
+        help="the server's long-term Ed25519 public key (base64, 32 bytes). "
+        "Required with --roughtime-server.",
+    )
+    p.add_argument("--roughtime-port", type=int, default=2002)
+    p.add_argument("--roughtime-poll-s", type=float, default=300.0)
     return p.parse_args(argv)
 
 
@@ -93,6 +112,37 @@ def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
     if len(clients) == 1:
         return NtpCollector(clients[0])
     return MultiNtpCollector(clients, min_agreement=min_agreement)
+
+
+def _build_roughtime_collector(server: str | None, pubkey_b64: str | None, port: int):
+    """Build a RoughtimeCollector from explicit server + base64 Ed25519 key.
+
+    Returns ``None`` when no server is given (channel disabled). Fails fast at
+    startup — never mid-run — on a missing/invalid key or a missing [roughtime]
+    extra, so a misconfigured trust anchor cannot silently disable verification.
+
+    Raises:
+        ConfigError: Server without a pubkey; non-base64 or non-32-byte key; or
+            the [roughtime] extra (Ed25519 verifier) is unavailable.
+    """
+    if server is None:
+        return None
+    if pubkey_b64 is None:
+        raise ConfigError("--roughtime-pubkey is required with --roughtime-server")
+    try:
+        key = base64.b64decode(pubkey_b64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ConfigError(f"--roughtime-pubkey is not valid base64: {exc}") from exc
+    if len(key) != 32:
+        raise ConfigError(
+            f"--roughtime-pubkey must decode to 32 bytes, got {len(key)}"
+        )
+    # Resolve the Ed25519 verifier now so a missing [roughtime] extra fails at
+    # startup, not on the first poll. default_verify() raises ConfigError itself.
+    from ..collectors.roughtime_ed25519 import default_verify
+
+    client = RoughtimeClient(server, key, port=port, verify=default_verify())
+    return RoughtimeCollector(client)
 
 
 def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
@@ -127,7 +177,14 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
             raise ConfigError(f"--wwvb-edge-source path does not exist: {path!r}")
         opener = lambda: open(path, "r", encoding="ascii", errors="replace")  # noqa: E731
         wwvb_collector = WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(opener=opener)))
-    config = RunnerConfig(ntp_poll_s=args.ntp_poll_s, staleness_check_s=args.staleness_check_s)
+    roughtime_collector = _build_roughtime_collector(
+        args.roughtime_server, args.roughtime_pubkey, args.roughtime_port
+    )
+    config = RunnerConfig(
+        ntp_poll_s=args.ntp_poll_s,
+        staleness_check_s=args.staleness_check_s,
+        roughtime_poll_s=args.roughtime_poll_s,
+    )
     monitor = Monitor(
         engine=engine,
         source=source,
@@ -135,6 +192,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
         holdover=HoldoverModel(),
         ntp_collector=ntp_collector,
         wwvb_collector=wwvb_collector,
+        roughtime_collector=roughtime_collector,
         config=config,
     )
     return monitor, store
