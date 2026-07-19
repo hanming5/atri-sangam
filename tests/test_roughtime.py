@@ -228,3 +228,36 @@ class TestClient:
         sample = collector.collect()
         assert sample.channel == CH_ROUGHTIME_TIME
         assert sample.value == pytest.approx(-0.4, abs=1e-6)  # midpoint 1.7e9 minus local 1.7e9+0.4
+
+
+class TestDefaultVerify:
+    def test_missing_cryptography_raises_configerror(self, monkeypatch):
+        import builtins
+
+        from atri_sangam.collectors.roughtime_ed25519 import default_verify
+        from atri_sangam.exceptions import ConfigError
+
+        real_import = builtins.__import__
+
+        def no_crypto(name, *args, **kwargs):
+            if name == "cryptography" or name.startswith("cryptography."):
+                raise ImportError("no cryptography")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", no_crypto)
+        with pytest.raises(ConfigError):
+            default_verify()
+
+    def test_ed25519_verify_rejects_a_bad_signature(self):
+        pytest.importorskip("cryptography")
+        from atri_sangam.collectors.roughtime_ed25519 import ed25519_verify
+
+        # 32-byte junk key, 64-byte junk sig → must return False, not raise.
+        assert ed25519_verify(b"\x00" * 32, b"\x00" * 64, b"hello") is False
+
+    def test_ed25519_verify_rejects_wrong_length_pubkey(self):
+        pytest.importorskip("cryptography")
+        from atri_sangam.collectors.roughtime_ed25519 import ed25519_verify
+
+        # 31-byte key (wrong length) → must return False, not raise.
+        assert ed25519_verify(b"\x00" * 31, b"\x00" * 64, b"hello") is False
