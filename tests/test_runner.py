@@ -295,3 +295,28 @@ class TestWwvbRunner:
         assert mon.wwvb_exhausted.wait(timeout=5.0)
         mon.stop()
         assert engine.status()[CH_WWVB_TIME]["samples"] == 2
+
+
+class TestWwvbCli:
+    def test_no_wwvb_flag_disables_wwvb(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            ["--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0", "--db", ":memory:"]
+        ))
+        assert mon._wwvb is None
+        store.close()
+
+    def test_wwvb_edge_source_wires_collector(self, tmp_path):
+        from atri_sangam.collectors.wwvb import WwvbCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        edge_file = tmp_path / "edges.txt"
+        edge_file.write_text("1000.0 1\n1000.2 0\n")
+        mon, store = build_monitor(build_args([
+            "--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0",
+            "--db", ":memory:", "--wwvb-edge-source", str(edge_file),
+        ]))
+        assert isinstance(mon._wwvb, WwvbCollector)
+        mon._wwvb.close()
+        store.close()

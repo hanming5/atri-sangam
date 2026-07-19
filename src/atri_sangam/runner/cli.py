@@ -16,6 +16,8 @@ from ..collectors.gps import GpsSampleFactory
 from ..collectors.holdover import HoldoverModel
 from ..collectors.ntp import NtpCollector, SntpClient
 from ..collectors.ntp_consensus import MultiNtpCollector
+from ..collectors.wwvb import WwvbCollector
+from ..collectors.wwvb_capture import EdgeRecordSource, WwvbCaptureReceiver
 from ..config import MonitorConfig, SiteConfig
 from ..discrepancy.engine import DiscrepancyEngine
 from ..exceptions import ConfigError
@@ -62,6 +64,13 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=int,
         default=None,
         help="consensus quorum (default: strict majority; only meaningful with >= 2 servers)",
+    )
+    p.add_argument(
+        "--wwvb-edge-source",
+        default=None,
+        metavar="PATH",
+        help="file/FIFO/serial emitting '<ts> <0|1>' WWVB envelope-edge records "
+        "(1 = carrier reduced). Omit to run without the WWVB channel.",
     )
     return p.parse_args(argv)
 
@@ -110,6 +119,10 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
         source = SerialSource(args.serial_port, baudrate=args.serial_baud)
 
     ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
+    wwvb_collector = None
+    if args.wwvb_edge_source is not None:
+        stream = open(args.wwvb_edge_source, "r", encoding="ascii", errors="replace")
+        wwvb_collector = WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(stream)))
     config = RunnerConfig(ntp_poll_s=args.ntp_poll_s, staleness_check_s=args.staleness_check_s)
     monitor = Monitor(
         engine=engine,
@@ -117,6 +130,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
         gps_factory=GpsSampleFactory(site),
         holdover=HoldoverModel(),
         ntp_collector=ntp_collector,
+        wwvb_collector=wwvb_collector,
         config=config,
     )
     return monitor, store
