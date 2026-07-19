@@ -9,6 +9,88 @@ import pytest
 from atri_sangam.collectors.roughtime import build_message, parse_message
 from atri_sangam.exceptions import RoughtimeError
 
+import hashlib
+
+from atri_sangam.collectors.roughtime import (
+    RoughtimeResult, merkle_root, verify_response,
+    _DELE_CONTEXT, _SREP_CONTEXT,
+    T_CERT, T_DELE, T_INDX, T_MAXT, T_MIDP, T_MINT, T_PATH, T_PUBK,
+    T_RADI, T_ROOT, T_SIG, T_SREP,
+)
+
+_LTK = b"L" * 32          # stand-in long-term public key
+_DELE_PUBK = b"P" * 32    # stand-in delegated public key
+_NONCE = b"\x37" * 32
+
+
+def craft_response(nonce=_NONCE, midp_us=1_700_000_000_000_000, mint=0, maxt=2**63 - 1, root=None):
+    if root is None:
+        root = hashlib.sha512(b"\x00" + nonce).digest()  # single-leaf tree
+    srep = build_message({
+        T_RADI: struct.pack("<I", 1_000_000),
+        T_MIDP: struct.pack("<Q", midp_us),
+        T_ROOT: root,
+    })
+    dele = build_message({
+        T_MINT: struct.pack("<Q", mint),
+        T_MAXT: struct.pack("<Q", maxt),
+        T_PUBK: _DELE_PUBK,
+    })
+    cert = build_message({T_SIG: b"C" * 64, T_DELE: dele})
+    return build_message({
+        T_SIG: b"R" * 64, T_PATH: b"", T_SREP: srep, T_CERT: cert,
+        T_INDX: struct.pack("<I", 0),
+    })
+
+
+def _accept_all(_pub, _sig, _msg):
+    return True
+
+
+class TestMerkle:
+    def test_single_leaf_is_root(self):
+        leaf = hashlib.sha512(b"\x00" + _NONCE).digest()
+        assert merkle_root(leaf, 0, []) == leaf
+
+    def test_two_leaf_left(self):
+        leaf = hashlib.sha512(b"\x00" + _NONCE).digest()
+        sib = b"\x22" * 64
+        expected = hashlib.sha512(b"\x01" + leaf + sib).digest()
+        assert merkle_root(leaf, 0, [sib]) == expected  # index bit 0 => we are left
+
+
+class TestVerify:
+    def test_happy_path_returns_time(self):
+        result = verify_response(craft_response(), _NONCE, _LTK, _accept_all)
+        assert isinstance(result, RoughtimeResult)
+        assert result.midpoint_unix_s == pytest.approx(1_700_000_000.0)
+        assert result.radius_s == pytest.approx(1.0)
+
+    def test_bad_cert_signature_raises(self):
+        # verify returns False for the delegation context only.
+        def v(_pub, _sig, msg):
+            return not msg.startswith(_DELE_CONTEXT)
+        with pytest.raises(RoughtimeError):
+            verify_response(craft_response(), _NONCE, _LTK, v)
+
+    def test_bad_response_signature_raises(self):
+        def v(_pub, _sig, msg):
+            return not msg.startswith(_SREP_CONTEXT)
+        with pytest.raises(RoughtimeError):
+            verify_response(craft_response(), _NONCE, _LTK, v)
+
+    def test_nonce_not_in_tree_raises(self):
+        wrong_root = hashlib.sha512(b"\x00" + b"\x99" * 32).digest()
+        with pytest.raises(RoughtimeError):
+            verify_response(craft_response(root=wrong_root), _NONCE, _LTK, _accept_all)
+
+    def test_midpoint_outside_validity_raises(self):
+        with pytest.raises(RoughtimeError):
+            verify_response(
+                craft_response(midp_us=10, mint=1_000_000, maxt=2_000_000),
+                _NONCE, _LTK, _accept_all,
+            )
+
 
 class TestMessageCodec:
     def test_round_trip(self):

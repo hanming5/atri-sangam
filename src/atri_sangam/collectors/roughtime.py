@@ -11,7 +11,10 @@ Spec: ``openspec/specs/roughtime-time/spec.md``.
 
 from __future__ import annotations
 
+import hashlib
 import struct
+from dataclasses import dataclass
+from typing import Callable, Sequence
 
 from ..exceptions import RoughtimeError
 
@@ -74,3 +77,97 @@ def parse_message(data: bytes) -> dict[bytes, bytes]:
         if not 0 <= a <= b <= len(values):
             raise RoughtimeError("offsets out of bounds or non-monotonic")
     return {tags[i]: values[bounds[i] : bounds[i + 1]] for i in range(n)}
+
+
+_DELE_CONTEXT = b"RoughTime v1 delegation signature\x00"
+_SREP_CONTEXT = b"RoughTime v1 response signature\x00"
+
+
+def merkle_root(leaf_hash: bytes, index: int, path: Sequence[bytes]) -> bytes:
+    """Reproduce the Merkle root from a leaf hash and its authentication path.
+
+    At each level, ``index``'s low bit says whether the current node is the
+    right (1) or left (0) child of the parent.
+    """
+    node = leaf_hash
+    for sibling in path:
+        if index & 1:
+            node = hashlib.sha512(b"\x01" + sibling + node).digest()
+        else:
+            node = hashlib.sha512(b"\x01" + node + sibling).digest()
+        index >>= 1
+    return node
+
+
+@dataclass(frozen=True, slots=True)
+class RoughtimeResult:
+    """A verified Roughtime timestamp.
+
+    Attributes:
+        midpoint_unix_s: Server midpoint, Unix seconds.
+        radius_s: Stated uncertainty radius, seconds.
+    """
+
+    midpoint_unix_s: float
+    radius_s: float
+
+
+def _require(msg: dict[bytes, bytes], tags: tuple[bytes, ...], where: str) -> None:
+    for tag in tags:
+        if tag not in msg:
+            raise RoughtimeError(f"{where}: missing tag {tag!r}")
+
+
+def verify_response(
+    response: bytes,
+    nonce: bytes,
+    long_term_pubkey: bytes,
+    verify: Callable[[bytes, bytes, bytes], bool],
+) -> RoughtimeResult:
+    """Fully verify a Roughtime response and return its timestamp.
+
+    Raises:
+        RoughtimeError: Any structural or cryptographic check fails — a bad
+            delegation or response signature, a nonce not provably in the
+            Merkle tree, or a midpoint outside the certificate's validity
+            window. Never returns unverified time.
+    """
+    msg = parse_message(response)
+    _require(msg, (T_SIG, T_SREP, T_CERT, T_INDX), "response")
+    resp_sig, srep, cert = msg[T_SIG], msg[T_SREP], msg[T_CERT]
+    (index,) = struct.unpack("<I", msg[T_INDX])
+    path_blob = msg.get(T_PATH, b"")
+    if len(path_blob) % 64 != 0:
+        raise RoughtimeError("PATH length not a multiple of 64")
+    path = [path_blob[i : i + 64] for i in range(0, len(path_blob), 64)]
+
+    # Delegation chain: long-term key signs DELE.
+    cert_msg = parse_message(cert)
+    _require(cert_msg, (T_SIG, T_DELE), "cert")
+    dele = cert_msg[T_DELE]
+    if not verify(long_term_pubkey, cert_msg[T_SIG], _DELE_CONTEXT + dele):
+        raise RoughtimeError("delegation signature invalid")
+    dele_msg = parse_message(dele)
+    _require(dele_msg, (T_PUBK, T_MINT, T_MAXT), "dele")
+    (mint,) = struct.unpack("<Q", dele_msg[T_MINT])
+    (maxt,) = struct.unpack("<Q", dele_msg[T_MAXT])
+
+    # Response signed by the delegated key.
+    if not verify(dele_msg[T_PUBK], resp_sig, _SREP_CONTEXT + srep):
+        raise RoughtimeError("response signature invalid")
+
+    srep_msg = parse_message(srep)
+    _require(srep_msg, (T_MIDP, T_RADI, T_ROOT), "srep")
+    (midp,) = struct.unpack("<Q", srep_msg[T_MIDP])
+    (radi,) = struct.unpack("<I", srep_msg[T_RADI])
+
+    # Nonce must be provably in the tree.
+    leaf = hashlib.sha512(b"\x00" + nonce).digest()
+    if merkle_root(leaf, index, path) != srep_msg[T_ROOT]:
+        raise RoughtimeError("nonce not present in the Merkle tree")
+
+    # Midpoint within the delegation's validity window.
+    if not mint <= midp <= maxt:
+        raise RoughtimeError("midpoint outside certificate validity window")
+
+    return RoughtimeResult(midpoint_unix_s=midp / 1e6, radius_s=radi / 1e6)
