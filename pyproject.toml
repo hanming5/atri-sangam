@@ -30,6 +30,7 @@ dev = ["pytest>=7.4", "pytest-cov>=4.1"]
 [project.scripts]
 atri-sangam-demo = "atri_sangam.demo:main"
 atri-sangam-run = "atri_sangam.runner.cli:main"
+atri-sangam-compare = "atri_sangam.compare:main"
 
 [project.urls]
 Homepage = "https://github.com/wegofwd2020-hub/atri-sangam"

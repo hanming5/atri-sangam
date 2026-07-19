@@ -64,6 +64,12 @@ atri-sangam-demo --scenario position_jump  # 100 m jump → step alarm
 atri-sangam-demo --scenario dropout        # jamming → staleness alarms
 atri-sangam-demo --scenario clean          # healthy GPS → zero alarms
 
+# Two-stream proof (no hardware): simulated GPS vs an independent NTP channel.
+# Under a spoof, gps_time_offset diverges and alarms while ntp_time_offset holds
+# flat — the second stream catches what GPS can't vouch for.
+atri-sangam-compare --scenario time_walk   # GPS diverges, NTP holds → caught
+atri-sangam-compare --scenario clean       # both streams clean
+
 pip install -e .[dashboard]
 python -m atri_sangam.dashboard.app --scenario time_walk   # http://localhost:8050
 ```
