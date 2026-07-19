@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import threading
+import time
 from datetime import datetime, timezone
 
 import pytest
@@ -239,3 +240,123 @@ class TestNtpWiring:
         )
         with pytest.raises(ConfigError):
             build_monitor(args)
+
+
+class _StubWwvbCollector:
+    """WwvbCollector double: yields preset samples, then raises CollectorTimeout."""
+
+    def __init__(self, samples):
+        self._samples = list(samples)
+        self.closed = False
+
+    def collect(self):
+        from atri_sangam.exceptions import CollectorTimeout
+
+        if self._samples:
+            return self._samples.pop(0)
+        raise CollectorTimeout("edge stream ended")
+
+    def close(self):
+        self.closed = True
+
+
+class TestWwvbRunner:
+    def test_wwvb_step_ingests_sample(self):
+        from atri_sangam.models import CH_WWVB_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._wwvb = _StubWwvbCollector([Sample(CH_WWVB_TIME, 1000.0, 0.4)])
+        mon._wwvb_step()
+        assert engine.status()[CH_WWVB_TIME]["samples"] == 1
+
+    def test_wwvb_step_swallows_collector_error(self):
+        from atri_sangam.exceptions import NtpQueryError
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+
+        class _Failing:
+            def collect(self):
+                raise NtpQueryError("boom")
+
+        mon._wwvb = _Failing()
+        mon._wwvb_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_wwvb_thread_drains_and_exhausts(self):
+        from atri_sangam.models import CH_WWVB_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._wwvb = _StubWwvbCollector(
+            [Sample(CH_WWVB_TIME, 1000.0, 0.4), Sample(CH_WWVB_TIME, 1060.0, 0.4)]
+        )
+        mon.start()
+        assert mon.wwvb_exhausted.wait(timeout=5.0)
+        mon.stop()
+        assert engine.status()[CH_WWVB_TIME]["samples"] == 2
+
+
+class TestWwvbCli:
+    def test_no_wwvb_flag_disables_wwvb(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            ["--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0", "--db", ":memory:"]
+        ))
+        assert mon._wwvb is None
+        store.close()
+
+    def test_wwvb_edge_source_wires_collector(self, tmp_path):
+        from atri_sangam.collectors.wwvb import WwvbCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        edge_file = tmp_path / "edges.txt"
+        edge_file.write_text("1000.0 1\n1000.2 0\n")
+        mon, store = build_monitor(build_args([
+            "--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0",
+            "--db", ":memory:", "--wwvb-edge-source", str(edge_file),
+        ]))
+        assert isinstance(mon._wwvb, WwvbCollector)
+        mon._wwvb.close()  # lazy open means edges() was never called: safe no-op
+        store.close()
+
+    def test_missing_wwvb_edge_source_path_raises_config_error(self, tmp_path):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        missing = tmp_path / "does-not-exist.edges"
+        args = build_args([
+            "--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0",
+            "--db", ":memory:", "--wwvb-edge-source", str(missing),
+        ])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+
+class _SlowCloseWwvbCollector:
+    """WwvbCollector double whose close() would block for a long time.
+
+    Mirrors a file-backed EdgeRecordSource close hanging on a buffered-reader
+    lock while the reader thread is blocked in readline(). Monitor.stop() must
+    not call this, so stop() must return quickly regardless.
+    """
+
+    def collect(self):
+        raise CollectorTimeout("edge stream ended")  # thread exits immediately
+
+    def close(self):
+        time.sleep(30)
+
+
+class TestMonitorStopDoesNotHangOnWwvbClose:
+    def test_stop_returns_quickly_even_if_wwvb_close_would_block(self):
+        _, mon = build()
+        mon._wwvb = _SlowCloseWwvbCollector()
+        mon.start()
+        assert mon.wwvb_exhausted.wait(timeout=5.0)
+        started = time.monotonic()
+        mon.stop()
+        elapsed = time.monotonic() - started
+        assert elapsed < 5.0, f"stop() took {elapsed}s — Monitor.stop() must not call the WWVB close()"

@@ -83,6 +83,12 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db /var/lib/atri-sangam/
 pip install -e .[serial]
 atri-sangam-run --source serial --serial-port /dev/ttyUSB0 --lat <LAT> --lon <LON>
 
+# Add the WWVB radio-time channel (opt-in). A tiny capture backend writes
+# "<timestamp> <0|1>" edge records (1 = carrier reduced) to a FIFO; point the
+# monitor at it:
+mkfifo /run/wwvb.edges          # your GPIO/serial capture script appends records here
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --wwvb-edge-source /run/wwvb.edges
+
 # Add an independent NTP time channel (opt-in). Two or more servers turn on
 # Byzantine consensus: a minority of lying servers is out-voted and flagged.
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
@@ -143,8 +149,8 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
 ## Roadmap
 
 - WWVB (60 kHz) receiver channel — auditable time-code **decoder + `wwvb_time_offset`
-  channel implemented** (`collectors/wwvb.py`); real edge-capture adapter and
-  runner/CLI wiring still to come
+  channel implemented** (`collectors/wwvb.py`); **edge-record source + `--wwvb-edge-source`
+  CLI wiring implemented**; native GPIO backend remains a thin user script
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
 - ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`

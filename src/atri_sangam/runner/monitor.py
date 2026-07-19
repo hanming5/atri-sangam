@@ -19,7 +19,7 @@ from typing import Callable
 from ..collectors.gps import GpsSampleFactory
 from ..collectors.holdover import HoldoverModel
 from ..discrepancy.engine import DiscrepancyEngine
-from ..exceptions import CollectorError, NmeaParseError
+from ..exceptions import CollectorError, CollectorTimeout, NmeaParseError
 from ..models import CH_GPS_TIME
 from .config import RunnerConfig
 from .sources import NmeaSource
@@ -49,6 +49,7 @@ class Monitor:
         holdover: HoldoverModel,
         *,
         ntp_collector=None,
+        wwvb_collector=None,
         config: RunnerConfig = RunnerConfig(),
         time_func: Callable[[], float] = time.time,
     ) -> None:
@@ -57,12 +58,14 @@ class Monitor:
         self._gps = gps_factory
         self._holdover = holdover
         self._ntp = ntp_collector
+        self._wwvb = wwvb_collector
         self._config = config
         self._time = time_func
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._threads: list[threading.Thread] = []
         self.source_exhausted = threading.Event()
+        self.wwvb_exhausted = threading.Event()
 
     # -- step bodies (unit-tested directly) -----------------------------
     def _nmea_step(self, line: str, local_unix_time: float) -> None:
@@ -104,6 +107,24 @@ class Monitor:
         with self._lock:
             self._engine.check_staleness(now)
 
+    def _wwvb_step(self) -> None:
+        """Read one WWVB frame and ingest it; swallow transient collector errors.
+
+        Lets ``CollectorTimeout`` (edge stream ended) propagate so the loop can
+        exit; other collector errors (a bad frame) are logged and skipped.
+        """
+        if self._wwvb is None:
+            return
+        try:
+            sample = self._wwvb.collect()
+        except CollectorTimeout:
+            raise
+        except CollectorError as exc:
+            logger.warning("WWVB read failed: %s", exc)
+            return
+        with self._lock:
+            self._engine.ingest(sample)
+
     # -- thread loops ---------------------------------------------------
     def _nmea_loop(self) -> None:
         try:
@@ -127,15 +148,32 @@ class Monitor:
         while not self._stop.wait(self._config.staleness_check_s):
             self._staleness_step(self._time())
 
+    def _wwvb_loop(self) -> None:
+        try:
+            while not self._stop.is_set():
+                try:
+                    self._wwvb_step()
+                except CollectorTimeout:
+                    break  # edge stream ended
+        except Exception:  # noqa: BLE001 - one dead reader must not kill the process
+            logger.exception("WWVB reader thread crashed")
+        finally:
+            self.wwvb_exhausted.set()
+
     # -- lifecycle ------------------------------------------------------
     def start(self) -> None:
         """Spawn the reader/poller/staleness threads (non-blocking)."""
         self._stop.clear()
         self.source_exhausted.clear()
+        self.wwvb_exhausted.clear()
         self._threads = [threading.Thread(target=self._nmea_loop, name="nmea", daemon=True)]
         if self._ntp is not None:
             self._threads.append(
                 threading.Thread(target=self._ntp_loop, name="ntp", daemon=True)
+            )
+        if self._wwvb is not None:
+            self._threads.append(
+                threading.Thread(target=self._wwvb_loop, name="wwvb", daemon=True)
             )
         self._threads.append(
             threading.Thread(target=self._staleness_loop, name="staleness", daemon=True)
@@ -147,7 +185,15 @@ class Monitor:
         """Signal all threads to stop and join them (idempotent)."""
         self._stop.set()
         if self._source is not None:
-            self._source.close()  # unblock a blocking source read
+            self._source.close()  # unblock a blocking source read (socket/serial: safe)
+        # Deliberately do NOT close the WWVB collector here. Unlike a socket or
+        # serial fd, closing a file-backed reader (a plain file object wrapping
+        # a FIFO) from another thread while the WWVB thread is blocked in
+        # readline() does not interrupt that read — it instead blocks the
+        # caller (us) on the buffered-reader lock, hanging shutdown. The WWVB
+        # thread is a daemon; the join(timeout=...) below plus process exit on
+        # SIGINT/SIGTERM are the backstop, same contract already accepted for
+        # gpsd/serial sources.
         for t in self._threads:
             t.join(timeout=self._config.join_timeout_s)
         self._threads = []

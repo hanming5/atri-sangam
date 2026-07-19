@@ -169,3 +169,9 @@ class WwvbCollector:
         reading = self._receiver.read()
         offset = reading.utc.timestamp() - reading.local_unix_time
         return Sample(self.channel, reading.local_unix_time, offset)
+
+    def close(self) -> None:
+        """Close the underlying receiver if it supports it (for clean shutdown)."""
+        closer = getattr(self._receiver, "close", None)
+        if closer is not None:
+            closer()
