@@ -25,7 +25,7 @@ SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0, altitude_m=10.
 START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
 
 
-def build(engine=None, *, ntp_collector=None, time_func=None):
+def build(engine=None, *, ntp_collector=None, roughtime_collector=None, time_func=None):
     engine = engine or DiscrepancyEngine(MonitorConfig(site=SITE))
     mon = Monitor(
         engine=engine,
@@ -33,7 +33,8 @@ def build(engine=None, *, ntp_collector=None, time_func=None):
         gps_factory=GpsSampleFactory(SITE),
         holdover=HoldoverModel(window=50),
         ntp_collector=ntp_collector,
-        config=RunnerConfig(ntp_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
+        roughtime_collector=roughtime_collector,
+        config=RunnerConfig(ntp_poll_s=0.01, roughtime_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
         time_func=time_func or (lambda: 1000.0),
     )
     return engine, mon
@@ -47,6 +48,15 @@ class TestRunnerConfig:
             RunnerConfig(ntp_poll_s=0.0)
         with pytest.raises(ConfigError):
             RunnerConfig(staleness_check_s=-1.0)
+
+    def test_rejects_nonpositive_roughtime_poll(self):
+        from atri_sangam.exceptions import ConfigError
+
+        with pytest.raises(ConfigError):
+            RunnerConfig(roughtime_poll_s=0.0)
+
+    def test_roughtime_poll_defaults_to_300(self):
+        assert RunnerConfig().roughtime_poll_s == 300.0
 
 
 class TestNmeaStep:
@@ -298,6 +308,46 @@ class TestWwvbRunner:
         assert engine.status()[CH_WWVB_TIME]["samples"] == 2
 
 
+class TestRoughtimeRunner:
+    def test_roughtime_step_ingests_sample(self):
+        from atri_sangam.models import CH_ROUGHTIME_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _StubCollector(Sample(CH_ROUGHTIME_TIME, 1000.0, 0.003))
+        mon._roughtime_step()
+        assert engine.status()[CH_ROUGHTIME_TIME]["samples"] == 1
+
+    def test_roughtime_step_swallows_collector_error(self):
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _FailingCollector(CollectorTimeout("roughtime down"))
+        mon._roughtime_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_roughtime_step_noop_when_disabled(self):
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        assert mon._roughtime is None
+        mon._roughtime_step()  # must not raise
+        assert engine.status() == {}
+
+    def test_roughtime_thread_spawned_only_when_enabled(self):
+        from atri_sangam.models import CH_ROUGHTIME_TIME
+
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE))
+        _, mon = build(engine=engine)
+        mon._roughtime = _StubCollector(Sample(CH_ROUGHTIME_TIME, 1000.0, 0.003))
+        mon.start()
+        try:
+            names = {t.name for t in mon._threads}
+            assert "roughtime" in names
+        finally:
+            mon.stop()
+        # at least one poll happened within the 0.01s cadence before stop
+        assert engine.status()[CH_ROUGHTIME_TIME]["samples"] >= 1
+
+
 class TestWwvbCli:
     def test_no_wwvb_flag_disables_wwvb(self):
         from atri_sangam.runner.cli import build_args, build_monitor
@@ -331,6 +381,59 @@ class TestWwvbCli:
             "--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0",
             "--db", ":memory:", "--wwvb-edge-source", str(missing),
         ])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+
+class TestRoughtimeCli:
+    BASE = ["--source", "sim", "--scenario", "clean", "--lat", "51.5",
+            "--lon", "0.0", "--db", ":memory:"]
+    KEY = "gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo="  # decodes to 32 bytes
+
+    def test_no_roughtime_server_disables_channel(self):
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(self.BASE))
+        assert mon._roughtime is None
+        store.close()
+
+    def test_server_and_pubkey_wire_collector(self):
+        from atri_sangam.collectors.roughtime import RoughtimeCollector
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "roughtime.example.org",
+                         "--roughtime-pubkey", self.KEY]
+        ))
+        assert isinstance(mon._roughtime, RoughtimeCollector)
+        store.close()
+
+    def test_server_without_pubkey_raises(self):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args(self.BASE + ["--roughtime-server", "roughtime.example.org"])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+    def test_bad_base64_pubkey_raises(self):
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args(self.BASE + ["--roughtime-server", "r.example.org",
+                                       "--roughtime-pubkey", "not!base64!"])
+        with pytest.raises(ConfigError):
+            build_monitor(args)
+
+    def test_wrong_length_pubkey_raises(self):
+        import base64
+
+        from atri_sangam.exceptions import ConfigError
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        short = base64.b64encode(b"tooshort").decode()  # 8 bytes, not 32
+        args = build_args(self.BASE + ["--roughtime-server", "r.example.org",
+                                       "--roughtime-pubkey", short])
         with pytest.raises(ConfigError):
             build_monitor(args)
 

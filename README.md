@@ -99,6 +99,14 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --wwvb-edge-source /run/ww
 # Byzantine consensus: a minority of lying servers is out-voted and flagged.
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --ntp-server pool.ntp.org --ntp-server time.nist.gov --ntp-server time.cloudflare.com
+
+# Add the Roughtime channel (opt-in): cryptographically-verified network time.
+# Needs the server's long-term Ed25519 public key (base64) — no trust-all
+# fallback. Requires the [roughtime] extra.
+pip install -e .[roughtime]
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
+    --roughtime-server roughtime.cloudflare.com \
+    --roughtime-pubkey gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo=
 ```
 
 The monitor runs one thread per source/collector behind a single lock, derives
@@ -114,7 +122,7 @@ proofs — immunity to network MITM. Requires the `[roughtime]` extra:
 pip install -e .[roughtime]
 atri-sangam-compare --scenario time_walk   # GPS diverges, NTP + Roughtime hold
 ```
-Daemon CLI wiring (`--roughtime-server`) is a follow-up.
+The daemon exposes it live via `--roughtime-server` + `--roughtime-pubkey`.
 
 ## Deploying at your own site
 
@@ -167,7 +175,7 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
   channel implemented** (`collectors/wwvb.py`); **edge-record source + `--wwvb-edge-source`
   CLI wiring implemented**; native GPIO backend remains a thin user script
 - Roughtime network time channel — cryptographically-verified time via Ed25519 **`roughtime_time_offset`
-  channel + RFC-compliant codec implemented** (`collectors/roughtime*.py`); **third stream in `atri-sangam-compare` implemented**; daemon `--roughtime-server` CLI wiring is a follow-up
+  channel + RFC-compliant codec implemented** (`collectors/roughtime*.py`); **third stream in `atri-sangam-compare` implemented**; daemon `--roughtime-server` CLI wiring **implemented**
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
 - ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`
