@@ -142,6 +142,11 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
                 step=StepConfig(threshold=2.0),          # degrees
                 cusum=CusumConfig(k=0.2, h=2.0),
             ),
+            models.CH_WWVB_TIME: DetectorConfig(
+                step=StepConfig(threshold=1.0),          # coarse ~1 s radio time
+                cusum=CusumConfig(k=0.05, h=1.0),
+                max_sample_age_s=150.0,                  # one frame/minute; tolerate ~2 misses
+            ),
         }
     )
 

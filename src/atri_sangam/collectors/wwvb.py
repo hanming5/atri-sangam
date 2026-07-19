@@ -11,11 +11,13 @@ Spec: ``openspec/specs/wwvb-time/spec.md``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Iterable, Iterator, Sequence
 
 from ..exceptions import WwvbDecodeError
+from ..models import CH_WWVB_TIME, Sample
 
 
 class Symbol(Enum):
@@ -128,3 +130,42 @@ class SymbolFrameReceiver:
             if sym is Symbol.MARKER and prev_marker:
                 frame = [sym]  # this marker is second 0 of a new frame
             prev_marker = sym is Symbol.MARKER
+
+
+@dataclass(frozen=True, slots=True)
+class WwvbReading:
+    """A decoded WWVB time paired with the local clock at its on-time reference.
+
+    Attributes:
+        utc: Aware UTC decoded from the frame (top of the minute).
+        local_unix_time: Local clock (Unix seconds) at that reference instant.
+    """
+
+    utc: datetime
+    local_unix_time: float
+
+
+class WwvbCollector:
+    """Adapter turning a WWVB receiver's reading into a ``wwvb_time_offset`` sample.
+
+    Args:
+        receiver: Object with ``read() -> WwvbReading`` that raises
+            ``WwvbDecodeError`` / ``CollectorTimeout`` on failure. No clock is
+            needed here — the reading already carries its reference time.
+    """
+
+    channel = CH_WWVB_TIME
+
+    def __init__(self, receiver) -> None:
+        self._receiver = receiver
+
+    def collect(self) -> Sample:
+        """Read one WWVB frame and return the offset sample.
+
+        Raises:
+            WwvbDecodeError, CollectorTimeout: Propagated from the receiver so
+                the engine's staleness logic (not fake data) covers the gap.
+        """
+        reading = self._receiver.read()
+        offset = reading.utc.timestamp() - reading.local_unix_time
+        return Sample(self.channel, reading.local_unix_time, offset)

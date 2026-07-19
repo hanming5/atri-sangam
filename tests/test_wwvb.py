@@ -122,3 +122,33 @@ class TestSymbolFrameReceiver:
         # A run with no consecutive markers never yields a frame.
         stream = [Symbol.ZERO, Symbol.ONE] * 100
         assert list(SymbolFrameReceiver().frames(iter(stream))) == []
+
+
+from atri_sangam.collectors.wwvb import WwvbCollector, WwvbReading
+from atri_sangam.models import CH_WWVB_TIME
+
+
+class _FakeReceiver:
+    def __init__(self, result):
+        self._result = result
+
+    def read(self):
+        if isinstance(self._result, Exception):
+            raise self._result
+        return self._result
+
+
+class TestWwvbCollector:
+    def test_emits_offset_sample(self):
+        utc = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
+        local = utc.timestamp() - 0.3  # local clock is 0.3 s behind WWVB
+        collector = WwvbCollector(_FakeReceiver(WwvbReading(utc, local)))
+        sample = collector.collect()
+        assert sample.channel == CH_WWVB_TIME
+        assert sample.timestamp == local
+        assert sample.value == pytest.approx(0.3, abs=1e-6)
+
+    def test_decode_failure_propagates_no_sample(self):
+        collector = WwvbCollector(_FakeReceiver(WwvbDecodeError("bad frame")))
+        with pytest.raises(WwvbDecodeError):
+            collector.collect()
