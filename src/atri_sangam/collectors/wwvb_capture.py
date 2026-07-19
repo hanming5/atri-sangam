@@ -15,6 +15,9 @@ from __future__ import annotations
 import logging
 from typing import Iterator
 
+from ..exceptions import CollectorTimeout, WwvbDecodeError
+from .wwvb import Symbol, WwvbReading, decode_frame, symbol_from_low_ms
+
 logger = logging.getLogger(__name__)
 
 
@@ -52,3 +55,80 @@ class EdgeRecordSource:
             self._stream.close()
         except OSError:  # pragma: no cover - close failures are non-fatal
             pass
+
+
+class WwvbCaptureReceiver:
+    """Decode WWVB readings from an envelope edge stream.
+
+    Pairs each falling edge (carrier reduced, top of the second) with the next
+    rising edge to get the reduction width, maps it to a symbol, and marker-syncs
+    a 60-symbol minute — the same 59/0 double-marker rule as
+    :class:`~atri_sangam.collectors.wwvb.SymbolFrameReceiver`, carried alongside
+    each symbol's on-time timestamp so the frame's second-0 falling edge becomes
+    the reading's reference. Stateful across ``read()`` calls.
+
+    Args:
+        edge_source: Object with ``edges() -> Iterator[(ts, is_low)]`` and
+            ``close()``.
+    """
+
+    def __init__(self, edge_source) -> None:
+        self._source = edge_source
+        self._edges: Iterator[tuple[float, bool]] | None = None
+        self._prev_marker = False
+        self._frame: list[Symbol] | None = None
+        self._frame_ref_ts = 0.0
+        self._falling_ts: float | None = None
+
+    def read(self) -> WwvbReading:
+        """Drive the edge stream until one frame decodes; return its reading.
+
+        Raises:
+            CollectorTimeout: The edge stream ended before a frame completed.
+        """
+        if self._edges is None:
+            self._edges = self._source.edges()
+        for ts, is_low in self._edges:
+            if is_low:
+                self._falling_ts = ts               # top of a second
+                continue
+            if self._falling_ts is None:
+                continue                            # unpaired rising edge
+            low_ms = (ts - self._falling_ts) * 1000.0
+            ref_ts = self._falling_ts
+            self._falling_ts = None
+            try:
+                symbol = symbol_from_low_ms(low_ms)
+            except WwvbDecodeError:
+                self._reset_frame()                 # glitch → resync
+                continue
+            reading = self._accept(symbol, ref_ts)
+            if reading is not None:
+                return reading
+        raise CollectorTimeout("WWVB edge stream ended before a frame completed")
+
+    def _accept(self, symbol: Symbol, ref_ts: float) -> WwvbReading | None:
+        """Feed one (symbol, ref_ts) through marker sync; decode on a full frame."""
+        if self._frame is not None:
+            self._frame.append(symbol)
+            if len(self._frame) == 60:
+                frame, ref = self._frame, self._frame_ref_ts
+                self._frame = None
+                self._prev_marker = symbol is Symbol.MARKER
+                try:
+                    return WwvbReading(decode_frame(frame), ref)
+                except WwvbDecodeError:
+                    return None                     # bad frame → drop, keep syncing
+            return None
+        if symbol is Symbol.MARKER and self._prev_marker:
+            self._frame = [symbol]                  # second 0 of a new frame
+            self._frame_ref_ts = ref_ts
+        self._prev_marker = symbol is Symbol.MARKER
+        return None
+
+    def _reset_frame(self) -> None:
+        self._frame = None
+        self._prev_marker = False
+
+    def close(self) -> None:
+        self._source.close()
