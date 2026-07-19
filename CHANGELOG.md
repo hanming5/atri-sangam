@@ -5,6 +5,19 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] — 2026-07-19
+
+### Added
+- **Roughtime in the daemon.** `atri-sangam-run` now exposes the
+  cryptographically-verified Roughtime time channel live via
+  `--roughtime-server` + `--roughtime-pubkey` (base64 Ed25519 key, no trust-all
+  fallback), with `--roughtime-port` (default 2002) and `--roughtime-poll-s`
+  (default 300). Opt-in and off by default; invalid or missing keys, and a
+  missing `[roughtime]` extra, fail fast at startup. Previously Roughtime was
+  available only in the `atri-sangam-compare` demo.
+
+[0.1.1]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.1
+
 ## [0.1.0] — 2026-07-19
 
 First tagged release: a fixed-site GPS/PNT integrity monitor that cross-checks a
