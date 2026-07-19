@@ -57,7 +57,7 @@ operator sees an explainable event, not an opaque red light.
 
 ```bash
 pip install -e .[dev]          # core is stdlib-only; dev adds pytest
-pytest                          # 66 tests, all against simulated/mock data
+pytest                          # 171 tests, all against simulated/mock data
 
 atri-sangam-demo --scenario time_walk      # slow spoof → CUSUM alarms
 atri-sangam-demo --scenario position_jump  # 100 m jump → step alarm
@@ -181,6 +181,10 @@ distributed monitors (GPSPATRON), receiver-embedded integrity (RAIM,
 Septentrio AIM+), alternative PNT (Satelles STL, NextNav, eLoran), and
 open-source neighbors (chrony, Lady Heather): see
 [docs/comparable-systems.md](docs/comparable-systems.md).
+
+## Changelog
+
+Release history is in [CHANGELOG.md](CHANGELOG.md). Current: **v0.1.0**.
 
 ## License
 

@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to Atri Sangam are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] — 2026-07-19
+
+First tagged release: a fixed-site GPS/PNT integrity monitor that cross-checks a
+GPS receiver against independent time and position references and raises
+explainable alarms. Core is stdlib-only; every collector, clock, and store is
+injectable, so the full suite (171 tests) runs deterministically and offline.
+
+### Core monitor
+- Discrepancy engine with three detector layers: `step` (per-sample threshold),
+  `cusum` (two-sided tabular CUSUM for slow walks), and `staleness` (per-channel
+  max sample age). Every alarm carries provenance — channel, detector, value,
+  threshold.
+- Channels: `gps_time_offset`, `gps_position_error`, `ntp_time_offset`,
+  `holdover_residual`, `solar_elev_residual`.
+- SQLite store persisting samples and alarms behind an injectable interface.
+- Deterministic NMEA attack simulator (`Clean`, `TimeWalk`, position-jump,
+  dropout) doubling as mock test data, demo driver, and red-team tool.
+- `atri-sangam-demo` CLI with `time_walk` / `position_jump` / `dropout` / `clean`
+  scenarios.
+- Optional Dash/Plotly dashboard (`[dashboard]` extra): health pills, residual
+  strips, event log.
+
+### Independent time channels
+- **SNTP client** (RFC 4330) with validated replies — malformed/off-path
+  responses are rejected, closing an off-path spoofing gap.
+- **Multi-NTP Byzantine consensus** (#1): Marzullo interval intersection over
+  several servers, emitting an `ntp_consensus_spread` integrity channel so a
+  minority of lying servers is out-voted and flagged.
+- **WWVB (60 kHz) radio-time channel** (#4): auditable time-code decoder +
+  `wwvb_time_offset`, with an edge-record capture source and `--wwvb-edge-source`
+  FIFO wiring (#5).
+- **Roughtime channel** (#7): RFC-compliant TLV codec, SHA-512 Merkle proof
+  verification, and Ed25519 signature checking (`[roughtime]` extra) — immune to
+  network MITM. Available as a third independent stream in `atri-sangam-compare`.
+
+### Runner / deployment
+- **`atri-sangam-run` daemon** (#2): one thread per source/collector behind a
+  single lock, deriving holdover from the GPS time offset and persisting to
+  SQLite. Sources: `sim`, `gpsd` (stdlib-only), and `serial` (`[serial]` extra).
+  Sample systemd unit included.
+- Opt-in NTP wiring via repeatable `--ntp-server` (#3); omit entirely for an
+  air-gapped site.
+
+### Demos / tooling
+- **`atri-sangam-compare`** two-stream proof (#6): simulated GPS vs. an
+  independent NTP (and Roughtime) channel — under a spoof `gps_time_offset`
+  diverges and alarms while the independent streams hold flat.
+
+### Notes
+- **Known follow-ups:** daemon `--roughtime-server` CLI wiring; native WWVB GPIO
+  backend (currently a thin user capture script). See the README roadmap.
+
+[0.1.0]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.0
