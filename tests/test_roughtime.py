@@ -91,6 +91,48 @@ class TestVerify:
                 _NONCE, _LTK, _accept_all,
             )
 
+    def test_wrong_width_indx_raises_roughtime_error_not_struct_error(self):
+        # INDX is 2 bytes instead of the required 4.
+        root = hashlib.sha512(b"\x00" + _NONCE).digest()
+        srep = build_message({
+            T_RADI: struct.pack("<I", 1_000_000),
+            T_MIDP: struct.pack("<Q", 1_700_000_000_000_000),
+            T_ROOT: root,
+        })
+        dele = build_message({
+            T_MINT: struct.pack("<Q", 0),
+            T_MAXT: struct.pack("<Q", 2**63 - 1),
+            T_PUBK: _DELE_PUBK,
+        })
+        cert = build_message({T_SIG: b"C" * 64, T_DELE: dele})
+        response = build_message({
+            T_SIG: b"R" * 64, T_PATH: b"", T_SREP: srep, T_CERT: cert,
+            T_INDX: b"\x00\x00",  # wrong width: 2 bytes instead of 4
+        })
+        with pytest.raises(RoughtimeError):
+            verify_response(response, _NONCE, _LTK, _accept_all)
+
+    def test_wrong_width_midp_raises_roughtime_error_not_struct_error(self):
+        # MIDP is 4 bytes instead of the required 8.
+        root = hashlib.sha512(b"\x00" + _NONCE).digest()
+        srep = build_message({
+            T_RADI: struct.pack("<I", 1_000_000),
+            T_MIDP: b"\x00\x00\x00\x00",  # wrong width: 4 bytes instead of 8
+            T_ROOT: root,
+        })
+        dele = build_message({
+            T_MINT: struct.pack("<Q", 0),
+            T_MAXT: struct.pack("<Q", 2**63 - 1),
+            T_PUBK: _DELE_PUBK,
+        })
+        cert = build_message({T_SIG: b"C" * 64, T_DELE: dele})
+        response = build_message({
+            T_SIG: b"R" * 64, T_PATH: b"", T_SREP: srep, T_CERT: cert,
+            T_INDX: struct.pack("<I", 0),
+        })
+        with pytest.raises(RoughtimeError):
+            verify_response(response, _NONCE, _LTK, _accept_all)
+
 
 class TestMessageCodec:
     def test_round_trip(self):

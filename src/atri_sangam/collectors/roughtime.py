@@ -118,6 +118,18 @@ def _require(msg: dict[bytes, bytes], tags: tuple[bytes, ...], where: str) -> No
             raise RoughtimeError(f"{where}: missing tag {tag!r}")
 
 
+def _u32(value: bytes, name: str) -> int:
+    if len(value) != 4:
+        raise RoughtimeError(f"{name}: expected 4 bytes, got {len(value)}")
+    return struct.unpack("<I", value)[0]
+
+
+def _u64(value: bytes, name: str) -> int:
+    if len(value) != 8:
+        raise RoughtimeError(f"{name}: expected 8 bytes, got {len(value)}")
+    return struct.unpack("<Q", value)[0]
+
+
 def verify_response(
     response: bytes,
     nonce: bytes,
@@ -135,7 +147,7 @@ def verify_response(
     msg = parse_message(response)
     _require(msg, (T_SIG, T_SREP, T_CERT, T_INDX), "response")
     resp_sig, srep, cert = msg[T_SIG], msg[T_SREP], msg[T_CERT]
-    (index,) = struct.unpack("<I", msg[T_INDX])
+    index = _u32(msg[T_INDX], "INDX")
     path_blob = msg.get(T_PATH, b"")
     if len(path_blob) % 64 != 0:
         raise RoughtimeError("PATH length not a multiple of 64")
@@ -149,8 +161,8 @@ def verify_response(
         raise RoughtimeError("delegation signature invalid")
     dele_msg = parse_message(dele)
     _require(dele_msg, (T_PUBK, T_MINT, T_MAXT), "dele")
-    (mint,) = struct.unpack("<Q", dele_msg[T_MINT])
-    (maxt,) = struct.unpack("<Q", dele_msg[T_MAXT])
+    mint = _u64(dele_msg[T_MINT], "MINT")
+    maxt = _u64(dele_msg[T_MAXT], "MAXT")
 
     # Response signed by the delegated key.
     if not verify(dele_msg[T_PUBK], resp_sig, _SREP_CONTEXT + srep):
@@ -158,8 +170,8 @@ def verify_response(
 
     srep_msg = parse_message(srep)
     _require(srep_msg, (T_MIDP, T_RADI, T_ROOT), "srep")
-    (midp,) = struct.unpack("<Q", srep_msg[T_MIDP])
-    (radi,) = struct.unpack("<I", srep_msg[T_RADI])
+    midp = _u64(srep_msg[T_MIDP], "MIDP")
+    radi = _u32(srep_msg[T_RADI], "RADI")
 
     # Nonce must be provably in the tree.
     leaf = hashlib.sha512(b"\x00" + nonce).digest()
