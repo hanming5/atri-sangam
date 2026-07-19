@@ -46,6 +46,10 @@ class NtpQueryError(CollectorError):
     """An SNTP exchange failed or the response packet was invalid."""
 
 
+class WwvbDecodeError(CollectorError):
+    """A WWVB pulse width or time-code frame was invalid."""
+
+
 class NtpConsensusError(CollectorError):
     """Too few NTP servers responded or agreed to form a consensus offset."""
 

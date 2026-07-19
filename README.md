@@ -142,7 +142,9 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
 
 ## Roadmap
 
-- WWVB (60 kHz) receiver channel — best value-per-dollar independent time
+- WWVB (60 kHz) receiver channel — auditable time-code **decoder + `wwvb_time_offset`
+  channel implemented** (`collectors/wwvb.py`); real edge-capture adapter and
+  runner/CLI wiring still to come
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
 - ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`
