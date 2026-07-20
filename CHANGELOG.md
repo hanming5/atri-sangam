@@ -5,6 +5,17 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **WWVB GPIO backend.** The WWVB channel can now read a receiver module's
+  envelope pin directly off a GPIO line (`--wwvb-gpio-chip`/`--wwvb-gpio-line`,
+  `--wwvb-gpio-invert`), instead of requiring an external script to write edge
+  records. Backed by libgpiod v2 (new `[gpio]` extra) with wall-clock (REALTIME)
+  edge timestamps; resolved lazily and fail-fast (missing extra or unavailable
+  chip/line raises at startup). Mutually exclusive with `--wwvb-edge-source`.
+  Offline-testable via an injected reader; the decoder is unchanged.
+
 ## [0.1.4] — 2026-07-20
 
 ### Added

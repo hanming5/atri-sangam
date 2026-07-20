@@ -86,6 +86,28 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         "(1 = carrier reduced). Omit to run without the WWVB channel.",
     )
     p.add_argument(
+        "--wwvb-gpio-chip",
+        default="/dev/gpiochip0",
+        metavar="PATH",
+        help="GPIO chip for the WWVB envelope pin (default /dev/gpiochip0). "
+        "Used with --wwvb-gpio-line.",
+    )
+    p.add_argument(
+        "--wwvb-gpio-line",
+        type=int,
+        default=None,
+        metavar="N",
+        help="GPIO line the WWVB module's envelope pin is wired to; enables the "
+        "WWVB channel over GPIO directly (needs the [gpio] extra). Mutually "
+        "exclusive with --wwvb-edge-source.",
+    )
+    p.add_argument(
+        "--wwvb-gpio-invert",
+        action="store_true",
+        help="invert envelope polarity (for modules that drive the pin high when "
+        "the carrier is reduced)",
+    )
+    p.add_argument(
         "--roughtime-server",
         default=None,
         metavar="HOST",
@@ -157,6 +179,36 @@ def _build_roughtime_collector(server: str | None, pubkey_b64: str | None, port:
     return RoughtimeCollector(client)
 
 
+def _build_wwvb_collector(args: argparse.Namespace):
+    """Build the WWVB collector from the edge-source or GPIO backend, or ``None``.
+
+    The two backends are mutually exclusive. GPIO fails fast at build (missing
+    ``[gpio]`` extra or an unavailable chip/line) via :class:`GpioEdgeSource`.
+
+    Raises:
+        ConfigError: Both backends selected, a missing edge-source path, or a
+            GPIO resolution failure.
+    """
+    if args.wwvb_gpio_line is not None and args.wwvb_edge_source is not None:
+        raise ConfigError(
+            "--wwvb-gpio-line and --wwvb-edge-source are mutually exclusive"
+        )
+    if args.wwvb_gpio_line is not None:
+        from ..collectors.wwvb_gpio import GpioEdgeSource
+
+        source = GpioEdgeSource(
+            args.wwvb_gpio_chip, args.wwvb_gpio_line, invert=args.wwvb_gpio_invert
+        )
+        return WwvbCollector(WwvbCaptureReceiver(source))
+    if args.wwvb_edge_source is not None:
+        path = args.wwvb_edge_source
+        if not os.path.exists(path):
+            raise ConfigError(f"--wwvb-edge-source path does not exist: {path!r}")
+        opener = lambda: open(path, "r", encoding="ascii", errors="replace")  # noqa: E731
+        return WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(opener=opener)))
+    return None
+
+
 def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
     """Construct a ready-to-run Monitor and its store from parsed args.
 
@@ -182,13 +234,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
         source = SerialSource(args.serial_port, baudrate=args.serial_baud)
 
     ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
-    wwvb_collector = None
-    if args.wwvb_edge_source is not None:
-        path = args.wwvb_edge_source
-        if not os.path.exists(path):
-            raise ConfigError(f"--wwvb-edge-source path does not exist: {path!r}")
-        opener = lambda: open(path, "r", encoding="ascii", errors="replace")  # noqa: E731
-        wwvb_collector = WwvbCollector(WwvbCaptureReceiver(EdgeRecordSource(opener=opener)))
+    wwvb_collector = _build_wwvb_collector(args)
     roughtime_collector = _build_roughtime_collector(
         args.roughtime_server, args.roughtime_pubkey, args.roughtime_port
     )
