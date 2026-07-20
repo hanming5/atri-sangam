@@ -105,30 +105,51 @@ class Cn0Uniform:
     Attributes:
         begin_at_s: Scenario time at which the flattening starts.
         cn0_dbhz: The uniform C/N0 every satellite is reported at.
+        talkers: NMEA talker ids to flatten, e.g. ``{"GP"}`` for GPS only or
+            ``{"GP", "GL"}``; ``None`` (default) flattens every emitted
+            constellation. Note these are talker ids (``"GP"``/``"GL"``), not the
+            channel slugs (``"gps"``/``"glonass"``) — a slug matches nothing.
     """
 
     begin_at_s: float = 0.0
     cn0_dbhz: float = 46.0
+    talkers: frozenset[str] | None = None
 
     def __post_init__(self) -> None:
         if self.begin_at_s < 0:
             raise SimulationError(f"begin_at_s must be >= 0, got {self.begin_at_s!r}")
+        if self.talkers is not None and not isinstance(self.talkers, frozenset):
+            # Accept any iterable of talker ids; normalise for hashability.
+            object.__setattr__(self, "talkers", frozenset(self.talkers))
 
 
 Scenario = Clean | TimeWalk | PositionJump | Dropout | Cn0Uniform
 
-# Fixed simulated constellation: (prn, elevation_deg, azimuth_deg). Elevations
-# are spread so a healthy C/N0 profile has a realistic wide spread.
-_CONSTELLATION = (
-    (14, 8, 90),
-    (16, 20, 180),
-    (18, 34, 270),
-    (22, 47, 300),
-    (25, 55, 45),
-    (29, 63, 120),
-    (31, 72, 210),
-    (32, 81, 330),
-)
+# Fixed simulated constellations per talker: (prn, elevation_deg, azimuth_deg).
+# Elevations are spread so a healthy C/N0 profile has a realistic wide spread.
+# GLONASS PRNs use the NMEA 65-96 range.
+_CONSTELLATIONS = {
+    "GP": (
+        (14, 8, 90),
+        (16, 20, 180),
+        (18, 34, 270),
+        (22, 47, 300),
+        (25, 55, 45),
+        (29, 63, 120),
+        (31, 72, 210),
+        (32, 81, 330),
+    ),
+    "GL": (
+        (65, 12, 60),
+        (66, 26, 150),
+        (67, 39, 240),
+        (68, 51, 300),
+        (70, 58, 30),
+        (71, 66, 100),
+        (72, 74, 200),
+        (74, 83, 320),
+    ),
+}
 # Healthy C/N0 rises with elevation: low satellites are attenuated. Integer
 # dB-Hz to match real GSV reporting; deterministic, so the healthy spread is a
 # stable baseline the default detector is tuned against.
@@ -140,19 +161,19 @@ def _healthy_cn0(elevation_deg: int) -> int:
     return int(round(_CN0_BASE + _CN0_SLOPE * elevation_deg))
 
 
-def _gsv_cycle(cn0_for_elev) -> tuple[str, ...]:
-    """Build a GSV cycle (up to 4 SVs per sentence) for the constellation.
+def _gsv_cycle(talker: str, cn0_for_elev) -> tuple[str, ...]:
+    """Build a GSV cycle (up to 4 SVs per sentence) for one talker's constellation.
 
     ``cn0_for_elev`` maps an elevation to an integer C/N0.
     """
-    sats = _CONSTELLATION
+    sats = _CONSTELLATIONS[talker]
     total = len(sats)
     per_msg = 4
     msg_count = (total + per_msg - 1) // per_msg
     sentences: list[str] = []
     for m in range(msg_count):
         chunk = sats[m * per_msg : (m + 1) * per_msg]
-        fields = [f"GPGSV,{msg_count},{m + 1},{total:02d}"]
+        fields = [f"{talker}GSV,{msg_count},{m + 1},{total:02d}"]
         for prn, elev, azim in chunk:
             fields.append(f"{prn:02d},{elev:02d},{azim:03d},{cn0_for_elev(elev):02d}")
         sentences.append(_wrap(",".join(fields)))
@@ -298,9 +319,17 @@ class NmeaSimulator:
                 f"GPGGA,{hhmmss},{lat_s},{lat_h},{lon_s},{lon_h},"
                 f"1,08,1.0,{self._site.altitude_m:.1f},M,0.0,M,,"
             )
-            if isinstance(scenario, Cn0Uniform) and elapsed >= scenario.begin_at_s:
-                uniform = int(round(scenario.cn0_dbhz))
-                gsv = _gsv_cycle(lambda _elev: uniform)
-            else:
-                gsv = _gsv_cycle(_healthy_cn0)
+            spoof_active = (
+                isinstance(scenario, Cn0Uniform) and elapsed >= scenario.begin_at_s
+            )
+            gsv: tuple[str, ...] = ()
+            for talker in _CONSTELLATIONS:
+                flatten = spoof_active and (
+                    scenario.talkers is None or talker in scenario.talkers
+                )
+                if flatten:
+                    uniform = int(round(scenario.cn0_dbhz))
+                    gsv += _gsv_cycle(talker, lambda _elev, u=uniform: u)
+                else:
+                    gsv += _gsv_cycle(talker, _healthy_cn0)
             yield SimFrame(true_unix, rmc, gga, gsv)

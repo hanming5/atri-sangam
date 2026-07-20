@@ -13,8 +13,10 @@ the demo driver, and a red-team tool for validating deployed thresholds.
 
 The simulator SHALL emit RMC/GGA/GSV sentences with correct checksums, and the
 same (site, start time, seed, scenario) inputs SHALL produce byte-identical
-streams. Cn0Uniform SHALL flatten per-satellite C/N₀ in the GSV cycle from its
-start; other scenarios SHALL emit an elevation-dependent (wide) C/N₀ spread.
+streams. GSV SHALL cover multiple constellations (`$GPGSV` + `$GLGSV`). Cn0Uniform
+SHALL flatten per-satellite C/N₀ from its start for the constellations named by
+its optional `talkers` filter (all when unset); other scenarios SHALL emit an
+elevation-dependent (wide) C/N₀ spread.
 
 #### Scenario: Reproducible stream
 

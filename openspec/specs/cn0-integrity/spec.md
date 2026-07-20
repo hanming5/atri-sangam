@@ -14,14 +14,9 @@ explainable alarm, testable offline with no hardware.
 ### Requirement: Per-cycle C/N₀ spread channel
 
 The system SHALL assemble a GSV cycle (which spans one or more sentences) and
-emit exactly one `gps_cn0_spread` sample per completed cycle: the population
+emit one `<constellation>_cn0_spread` sample per completed cycle: the population
 standard deviation of the C/N₀ of the satellites reporting a valid (non-blank)
 C/N₀. Satellites with a blank C/N₀ SHALL be excluded from the statistic.
-
-Cycles are keyed on the GSV message index, not the talker id: one talker's cycle
-is treated as the constellation. A multi-GNSS receiver interleaving several
-talkers (`$GPGSV`, `$GLGSV`, …) therefore emits one sample per talker per epoch;
-per-constellation separation is future work.
 
 #### Scenario: Uniform power collapses the spread
 
@@ -34,6 +29,28 @@ per-constellation separation is future work.
 - **GIVEN** a GSV cycle whose tracked satellites report elevation-dependent C/N₀
 - **WHEN** the collector closes the cycle
 - **THEN** the emitted `gps_cn0_spread` value is well above zero
+
+### Requirement: Independent per-constellation channels
+
+The collector SHALL assemble GSV cycles independently per talker id and emit each
+constellation's spread on its own channel (`gps_cn0_spread`, `glonass_cn0_spread`,
+`galileo_cn0_spread`, …; unknown talkers fall back to the lowercased talker). A
+GPS-only receiver SHALL produce only `gps_cn0_spread`. Every `*_cn0_spread`
+channel SHALL resolve the shared C/N₀ detector by default, so a new constellation
+needs no configuration. This lets a spoof that flattens one constellation alarm
+on that channel while the others stay healthy.
+
+#### Scenario: Interleaved talkers yield per-constellation samples
+
+- **GIVEN** an epoch interleaving `$GPGSV` and `$GLGSV` cycles
+- **WHEN** the collector closes both cycles
+- **THEN** it emits one `gps_cn0_spread` and one `glonass_cn0_spread` sample
+
+#### Scenario: A single-constellation spoof is isolated
+
+- **GIVEN** a run in which only the GPS constellation is flattened to uniform C/N₀
+- **WHEN** the pipeline processes it
+- **THEN** `gps_cn0_spread` alarms and `glonass_cn0_spread` does not
 
 ### Requirement: Robust cycle assembly
 

@@ -71,6 +71,24 @@ def test_cn0_uniform_run_raises_cn0_alarms():
     store.close()
 
 
+def test_cn0_uniform_all_alarms_every_constellation():
+    store = _run_direct(Cn0Uniform(begin_at_s=0.0))
+    alarmed = {a.channel for a in store.alarms()}
+    assert "gps_cn0_spread" in alarmed
+    assert "glonass_cn0_spread" in alarmed
+    store.close()
+
+
+def test_spoof_isolated_to_one_constellation():
+    # Flattening only GPS: GPS alarms, GLONASS records samples but stays quiet.
+    store = _run_direct(Cn0Uniform(begin_at_s=0.0, talkers={"GP"}))
+    alarmed = {a.channel for a in store.alarms()}
+    assert "gps_cn0_spread" in alarmed
+    assert "glonass_cn0_spread" not in alarmed
+    assert store.samples("glonass_cn0_spread"), "GLONASS still monitored"
+    store.close()
+
+
 def test_clean_run_has_cn0_samples_and_no_cn0_alarm():
     store = _run_direct(Clean())
     assert store.samples(CH_GPS_CN0_SPREAD), "clean run should record spread samples"

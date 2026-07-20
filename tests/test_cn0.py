@@ -50,6 +50,35 @@ def test_too_few_tracked_sats_emits_nothing():
     assert Cn0Collector().feed(line, timestamp=1.0) == []
 
 
+def test_interleaved_constellations_emit_per_constellation_samples():
+    c = Cn0Collector()
+    gp = _gsv("GPGSV,1,1,04,14,45,090,42,16,30,180,38,18,60,270,47,22,10,300,33")
+    gl = _gsv("GLGSV,1,1,04,65,45,090,40,66,30,180,44,67,60,270,41,68,10,300,50")
+    out = c.feed(gp, timestamp=1.0) + c.feed(gl, timestamp=1.0)
+    channels = {s.channel for s in out}
+    assert channels == {"gps_cn0_spread", "glonass_cn0_spread"}
+
+
+def test_gps_only_stream_still_uses_gps_channel():
+    line = _gsv("GPGSV,1,1,04,14,45,090,42,16,30,180,38,18,60,270,47,22,10,300,33")
+    samples = Cn0Collector().feed(line, timestamp=1.0)
+    assert [s.channel for s in samples] == ["gps_cn0_spread"]
+
+
+def test_per_talker_resync_is_independent():
+    # A gap in the GPS stream must not disturb an in-progress GLONASS cycle.
+    c = Cn0Collector(min_sats=4)
+    gp1 = _gsv("GPGSV,3,1,10,14,45,090,42,16,30,180,38,18,60,270,47,22,10,300,33")
+    gl1 = _gsv("GLGSV,2,1,06,65,45,090,40,66,30,180,44,67,60,270,41")
+    gp_gap = _gsv("GPGSV,3,3,10,05,05,020,20,09,80,120,50")  # GPS msg 2 missing
+    gl2 = _gsv("GLGSV,2,2,06,68,10,300,50,70,25,150,39")
+    assert c.feed(gp1, timestamp=1.0) == []
+    assert c.feed(gl1, timestamp=1.0) == []
+    assert c.feed(gp_gap, timestamp=1.0) == []          # GPS partial discarded
+    out = c.feed(gl2, timestamp=1.0)                     # GLONASS still closes
+    assert [s.channel for s in out] == ["glonass_cn0_spread"]
+
+
 def test_out_of_order_message_discards_partial_cycle():
     c = Cn0Collector(min_sats=4)
     m1 = _gsv("GPGSV,3,1,10,14,45,090,42,16,30,180,38,18,60,270,47,22,10,300,33")
