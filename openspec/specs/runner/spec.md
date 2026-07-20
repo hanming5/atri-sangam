@@ -3,9 +3,10 @@
 ## Purpose
 
 Run the library as a long-lived monitor: continuously ingest NMEA from an
-injectable source, periodically poll NTP and update holdover, sweep for stale
-channels, feed everything into the `DiscrepancyEngine`, and persist to SQLite —
-all thread-safe and testable offline against the simulator.
+injectable source, poll the opt-in independent time references (NTP — single or
+consensus, WWVB radio, cryptographic Roughtime) and update holdover, sweep for
+stale channels, feed everything into the `DiscrepancyEngine`, and persist to
+SQLite — all thread-safe and testable offline against the simulator.
 
 ## Requirements
 
@@ -76,3 +77,54 @@ uses a single `NtpCollector`, and two or more use a `MultiNtpCollector`
 - **GIVEN** no `--ntp-server` argument
 - **WHEN** the monitor is built
 - **THEN** no NTP collector is wired and the NTP thread does not start
+
+### Requirement: Opt-in WWVB radio-time channel
+
+The runner SHALL enable the WWVB channel only when `--wwvb-edge-source PATH` is
+supplied, wiring a `WwvbCollector` over an `EdgeRecordSource` that reads
+`<timestamp> <0|1>` envelope-edge records from the path. A path that does not
+exist SHALL raise `ConfigError` at startup; omitting the flag leaves the channel
+disabled.
+
+#### Scenario: Missing edge-source path fails loudly
+
+- **GIVEN** `--wwvb-edge-source` pointing at a nonexistent path
+- **WHEN** the monitor is built
+- **THEN** `ConfigError` is raised
+
+#### Scenario: No edge source leaves WWVB off
+
+- **GIVEN** no `--wwvb-edge-source` argument
+- **WHEN** the monitor is built
+- **THEN** no WWVB collector is wired
+
+### Requirement: Opt-in Roughtime channel with a mandatory trust anchor
+
+The runner SHALL enable the cryptographically-verified Roughtime channel only
+when `--roughtime-server` is supplied, and SHALL require `--roughtime-pubkey`
+(the server's base64 Ed25519 long-term key) alongside it — there is no trust-all
+fallback. `--roughtime-port` (default 2002) and `--roughtime-poll-s` (default
+300) tune the client. Configuration errors SHALL fail fast at startup, never
+mid-run: a server without a pubkey, a key that is not valid base64 or does not
+decode to 32 bytes, and a missing `[roughtime]` extra (the Ed25519 verifier)
+SHALL each raise `ConfigError`. Omitting `--roughtime-server` leaves the channel
+disabled.
+
+#### Scenario: Server without a public key fails fast
+
+- **GIVEN** `--roughtime-server` supplied with no `--roughtime-pubkey`
+- **WHEN** the monitor is built
+- **THEN** `ConfigError` is raised
+
+#### Scenario: Malformed public key fails fast
+
+- **GIVEN** `--roughtime-server` with a `--roughtime-pubkey` that is not valid
+  base64 or does not decode to 32 bytes
+- **WHEN** the monitor is built
+- **THEN** `ConfigError` is raised
+
+#### Scenario: No server leaves Roughtime off
+
+- **GIVEN** no `--roughtime-server` argument
+- **WHEN** the monitor is built
+- **THEN** no Roughtime collector is wired and the Roughtime thread does not start
