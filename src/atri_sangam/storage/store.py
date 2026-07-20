@@ -50,10 +50,34 @@ class SqliteStore:
     def __init__(self, path: str = ":memory:") -> None:
         try:
             self._conn = sqlite3.connect(path, check_same_thread=False)
+            # WAL lets a reader (e.g. the dashboard) and the committing daemon
+            # run concurrently without contending on a single write lock.
+            # Harmless on ":memory:" (reported as "memory", not "wal").
+            self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
         except sqlite3.Error as exc:
             raise StorageError(f"could not open store at {path!r}: {exc}") from exc
+
+    @classmethod
+    def open_readonly(cls, path: str) -> "SqliteStore":
+        """Open an existing on-disk store read-only (for viewers like the dashboard).
+
+        Connects via the SQLite ``file:...?mode=ro`` URI: it never creates or
+        migrates the schema, and refuses a nonexistent path (fail-fast) rather
+        than silently creating an empty database as :meth:`__init__` would.
+        Writes through the returned store raise :class:`StorageError`.
+
+        Raises:
+            StorageError: If ``path`` does not exist or cannot be opened read-only.
+        """
+        store = cls.__new__(cls)
+        uri = f"file:{path}?mode=ro"
+        try:
+            store._conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        except sqlite3.Error as exc:
+            raise StorageError(f"could not open store read-only at {path!r}: {exc}") from exc
+        return store
 
     # -- context manager ------------------------------------------------
     def __enter__(self) -> "SqliteStore":

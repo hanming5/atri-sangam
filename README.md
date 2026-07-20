@@ -71,7 +71,7 @@ atri-sangam-compare --scenario time_walk   # GPS diverges, NTP holds → caught
 atri-sangam-compare --scenario clean       # both streams clean
 
 pip install -e .[dashboard]
-python -m atri_sangam.dashboard.app --scenario time_walk   # http://localhost:8050
+python -m atri_sangam.dashboard.app --scenario time_walk   # demo over a simulation
 ```
 
 ## Running as a service
@@ -123,6 +123,19 @@ pip install -e .[roughtime]
 atri-sangam-compare --scenario time_walk   # GPS diverges, NTP + Roughtime hold
 ```
 The daemon exposes it live via `--roughtime-server` + `--roughtime-pubkey`.
+
+### Watching live data
+
+Point the dashboard at the daemon's database to watch the real, live streams
+(not a simulation). It opens the file **read-only**, so it never disturbs the
+writer; the daemon runs its store in WAL so reader and writer never contend.
+
+```bash
+pip install -e .[dashboard]
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db live.db &   # writes
+atri-sangam-dashboard --db live.db --name <SITE>                       # views
+#   -> http://localhost:8050  (--port / --refresh-ms to taste)
+```
 
 ## Deploying at your own site
 

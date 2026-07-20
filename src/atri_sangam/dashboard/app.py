@@ -19,7 +19,7 @@ are folded into the alarm-provenance requirement).
 
 from __future__ import annotations
 
-from ..config import MonitorConfig
+from ..config import MonitorConfig, SiteConfig
 from ..exceptions import AtriSangamError
 from ..storage.store import SqliteStore
 
@@ -128,6 +128,46 @@ def create_app(store: SqliteStore, config: MonitorConfig, refresh_ms: int = 2000
         return pills, strips, log or [html.Div("no alarms")]
 
     return app
+
+
+def build_serve(argv: list[str] | None = None):
+    """Parse live-dashboard args and assemble what :func:`create_app` needs.
+
+    Opens the daemon's on-disk database read-only (fail-fast on a missing path)
+    and builds a matching config. Kept free of any Dash import so the wiring is
+    unit-testable without the optional ``[dashboard]`` extra installed.
+
+    Returns:
+        ``(store, config, refresh_ms, port)``.
+
+    Raises:
+        StorageError: If ``--db`` does not exist or cannot be opened read-only.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="atri-sangam-dashboard",
+        description="Live PNT-integrity dashboard over a running monitor's database.",
+    )
+    parser.add_argument("--db", required=True, help="path to the daemon's --db file")
+    parser.add_argument("--name", default="site", help="site name shown in the title")
+    parser.add_argument("--port", type=int, default=8050)
+    parser.add_argument("--refresh-ms", type=int, default=2000, help="UI poll interval")
+    args = parser.parse_args(argv)
+
+    store = SqliteStore.open_readonly(args.db)
+    config = MonitorConfig(
+        site=SiteConfig(name=args.name, latitude_deg=0.0, longitude_deg=0.0)
+    )
+    return store, config, args.refresh_ms, args.port
+
+
+def serve_main(argv: list[str] | None = None) -> int:
+    """Entry point for ``atri-sangam-dashboard`` — serve live daemon data."""
+    store, config, refresh_ms, port = build_serve(argv)
+    app = create_app(store, config, refresh_ms=refresh_ms)
+    app.run(debug=False, port=port)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
