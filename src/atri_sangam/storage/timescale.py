@@ -26,19 +26,21 @@ try:  # pragma: no cover - import-time branch
 except ImportError:  # pragma: no cover
     _DriverError = Exception
 
-_CHUNK_S = 604800  # 1-week hypertable chunks
-
+# Hypertable time dimension is TIMESTAMPTZ (TimescaleDB rejects a float column
+# as a dimension). Sample/Alarm carry unix-second floats, so writes convert with
+# to_timestamp(%s) and reads with extract(epoch from ts) to preserve the float
+# round-trip. One-week chunks.
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS samples ("
-    " channel TEXT NOT NULL, ts DOUBLE PRECISION NOT NULL, value DOUBLE PRECISION NOT NULL)",
-    f"SELECT create_hypertable('samples', 'ts', chunk_time_interval => {_CHUNK_S},"
+    " channel TEXT NOT NULL, ts TIMESTAMPTZ NOT NULL, value DOUBLE PRECISION NOT NULL)",
+    "SELECT create_hypertable('samples', 'ts', chunk_time_interval => INTERVAL '7 days',"
     " if_not_exists => TRUE)",
     "CREATE INDEX IF NOT EXISTS idx_samples_channel_ts ON samples (channel, ts)",
     "CREATE TABLE IF NOT EXISTS alarms ("
-    " channel TEXT NOT NULL, ts DOUBLE PRECISION NOT NULL, detector TEXT NOT NULL,"
+    " channel TEXT NOT NULL, ts TIMESTAMPTZ NOT NULL, detector TEXT NOT NULL,"
     " value DOUBLE PRECISION NOT NULL, threshold DOUBLE PRECISION NOT NULL,"
     " message TEXT NOT NULL)",
-    f"SELECT create_hypertable('alarms', 'ts', chunk_time_interval => {_CHUNK_S},"
+    "SELECT create_hypertable('alarms', 'ts', chunk_time_interval => INTERVAL '7 days',"
     " if_not_exists => TRUE)",
     "CREATE INDEX IF NOT EXISTS idx_alarms_ts ON alarms (ts)",
 )
@@ -53,7 +55,9 @@ def _default_connect(dsn: str):
             "TimescaleDB store needs the [timescale] extra — install with"
             " `pip install atri-sangam[timescale]`"
         ) from exc
-    return psycopg.connect(dsn)
+    # autocommit: single-statement writes need no explicit transaction, and the
+    # dashboard's long-lived read connection must not sit idle-in-transaction.
+    return psycopg.connect(dsn, autocommit=True)
 
 
 class TimescaleStore:
@@ -118,7 +122,7 @@ class TimescaleStore:
     # -- writes ----------------------------------------------------------
     def add_sample(self, sample: Sample) -> None:
         self._write(
-            "INSERT INTO samples (channel, ts, value) VALUES (%s, %s, %s)",
+            "INSERT INTO samples (channel, ts, value) VALUES (%s, to_timestamp(%s), %s)",
             (sample.channel, sample.timestamp, sample.value),
             sample,
         )
@@ -126,7 +130,7 @@ class TimescaleStore:
     def add_alarm(self, alarm: Alarm) -> None:
         self._write(
             "INSERT INTO alarms (channel, ts, detector, value, threshold, message)"
-            " VALUES (%s, %s, %s, %s, %s, %s)",
+            " VALUES (%s, to_timestamp(%s), %s, %s, %s, %s)",
             (alarm.channel, alarm.timestamp, alarm.detector, alarm.value,
              alarm.threshold, alarm.message),
             alarm,
@@ -142,19 +146,22 @@ class TimescaleStore:
 
     # -- reads -----------------------------------------------------------
     def samples(self, channel: str, since: float | None = None) -> list[Sample]:
-        sql = "SELECT channel, ts, value FROM samples WHERE channel = %s"
+        sql = "SELECT channel, extract(epoch from ts), value FROM samples WHERE channel = %s"
         params: tuple = (channel,)
         if since is not None:
-            sql += " AND ts >= %s"
+            sql += " AND ts >= to_timestamp(%s)"
             params = (channel, since)
         sql += " ORDER BY ts"
         return [Sample(c, t, v) for c, t, v in self._read(sql, params, "samples")]
 
     def alarms(self, since: float | None = None) -> list[Alarm]:
-        sql = "SELECT channel, ts, detector, value, threshold, message FROM alarms"
+        sql = (
+            "SELECT channel, extract(epoch from ts), detector, value, threshold, message"
+            " FROM alarms"
+        )
         params: tuple = ()
         if since is not None:
-            sql += " WHERE ts >= %s"
+            sql += " WHERE ts >= to_timestamp(%s)"
             params = (since,)
         sql += " ORDER BY ts"
         return [Alarm(*row) for row in self._read(sql, params, "alarms")]

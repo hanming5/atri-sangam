@@ -285,7 +285,10 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = build_args(argv)
     monitor, store = build_monitor(args)
-    logging.getLogger(__name__).info("monitor starting (source=%s, db=%s)", args.source, args.db)
+    target = args.dsn if args.store == "timescale" else args.db
+    logging.getLogger(__name__).info(
+        "monitor starting (source=%s, store=%s, target=%s)", args.source, args.store, target
+    )
     try:
         monitor.run_forever()
     finally:

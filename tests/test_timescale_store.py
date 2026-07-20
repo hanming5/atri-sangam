@@ -71,6 +71,15 @@ def test_init_creates_hypertables():
     assert "samples" in blob and "alarms" in blob
 
 
+def test_time_dimension_is_timestamptz_not_float():
+    # TimescaleDB rejects a DOUBLE PRECISION hypertable dimension; the time
+    # column must be TIMESTAMPTZ. Guard against regressing to a float column.
+    _, conn = _store()
+    blob = _sql_blob(conn)
+    assert "ts TIMESTAMPTZ" in blob
+    assert "DOUBLE PRECISION NOT NULL, value" not in blob  # ts is not float
+
+
 def test_open_readonly_creates_no_schema():
     conn = _FakeConn()
     TimescaleStore.open_readonly("postgres://x", connect=lambda: conn)
@@ -114,7 +123,7 @@ def test_samples_since_filter():
     conn.fetch_rows = []
     store.samples("gps_time_offset", since=5.0)
     sql, params = conn.executed[-1]
-    assert "ts >= %s" in sql
+    assert "ts >= to_timestamp(%s)" in sql
     assert params == ("gps_time_offset", 5.0)
 
 
