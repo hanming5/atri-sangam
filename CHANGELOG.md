@@ -5,7 +5,7 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.5] — 2026-07-20
 
 ### Added
 - **WWVB GPIO backend.** The WWVB channel can now read a receiver module's
@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing `[roughtime]` extra, fail fast at startup. Previously Roughtime was
   available only in the `atri-sangam-compare` demo.
 
+[0.1.5]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.5
 [0.1.4]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.4
 [0.1.3]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.3
 [0.1.2]: https://github.com/wegofwd2020-hub/atri-sangam/releases/tag/v0.1.2
