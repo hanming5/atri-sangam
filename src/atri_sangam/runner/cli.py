@@ -285,7 +285,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = build_args(argv)
     monitor, store = build_monitor(args)
-    target = args.dsn if args.store == "timescale" else args.db
+    # Never log the DSN: it may embed credentials (postgresql://user:pass@host).
+    target = "<redacted>" if args.store == "timescale" else args.db
     logging.getLogger(__name__).info(
         "monitor starting (source=%s, store=%s, target=%s)", args.source, args.store, target
     )
