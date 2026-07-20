@@ -94,7 +94,69 @@ class Dropout:
             )
 
 
-Scenario = Clean | TimeWalk | PositionJump | Dropout
+@dataclass(frozen=True, slots=True)
+class Cn0Uniform:
+    """Carrier-power spoof: every satellite reported at ~equal C/N0.
+
+    A GPS simulator/spoofer transmits all channels at the same power, so the
+    per-SV C/N0 spread collapses toward zero — unlike genuine sky signals whose
+    C/N0 falls off with elevation.
+
+    Attributes:
+        begin_at_s: Scenario time at which the flattening starts.
+        cn0_dbhz: The uniform C/N0 every satellite is reported at.
+    """
+
+    begin_at_s: float = 0.0
+    cn0_dbhz: float = 46.0
+
+    def __post_init__(self) -> None:
+        if self.begin_at_s < 0:
+            raise SimulationError(f"begin_at_s must be >= 0, got {self.begin_at_s!r}")
+
+
+Scenario = Clean | TimeWalk | PositionJump | Dropout | Cn0Uniform
+
+# Fixed simulated constellation: (prn, elevation_deg, azimuth_deg). Elevations
+# are spread so a healthy C/N0 profile has a realistic wide spread.
+_CONSTELLATION = (
+    (14, 8, 90),
+    (16, 20, 180),
+    (18, 34, 270),
+    (22, 47, 300),
+    (25, 55, 45),
+    (29, 63, 120),
+    (31, 72, 210),
+    (32, 81, 330),
+)
+# Healthy C/N0 rises with elevation: low satellites are attenuated. Integer
+# dB-Hz to match real GSV reporting; deterministic, so the healthy spread is a
+# stable baseline the default detector is tuned against.
+_CN0_BASE = 30.0
+_CN0_SLOPE = 0.25
+
+
+def _healthy_cn0(elevation_deg: int) -> int:
+    return int(round(_CN0_BASE + _CN0_SLOPE * elevation_deg))
+
+
+def _gsv_cycle(cn0_for_elev) -> tuple[str, ...]:
+    """Build a GSV cycle (up to 4 SVs per sentence) for the constellation.
+
+    ``cn0_for_elev`` maps an elevation to an integer C/N0.
+    """
+    sats = _CONSTELLATION
+    total = len(sats)
+    per_msg = 4
+    msg_count = (total + per_msg - 1) // per_msg
+    sentences: list[str] = []
+    for m in range(msg_count):
+        chunk = sats[m * per_msg : (m + 1) * per_msg]
+        fields = [f"GPGSV,{msg_count},{m + 1},{total:02d}"]
+        for prn, elev, azim in chunk:
+            fields.append(f"{prn:02d},{elev:02d},{azim:03d},{cn0_for_elev(elev):02d}")
+        sentences.append(_wrap(",".join(fields)))
+    return tuple(sentences)
 
 
 # ---------------------------------------------------------------------------
@@ -108,11 +170,14 @@ class SimFrame:
         true_unix_time: Ground-truth local clock at emission (Unix seconds).
         rmc: RMC sentence, or ``None`` during a dropout.
         gga: GGA sentence, or ``None`` during a dropout.
+        gsv: GSV sentences for the epoch's satellites-in-view cycle; empty
+            during a dropout.
     """
 
     true_unix_time: float
     rmc: str | None
     gga: str | None
+    gsv: tuple[str, ...] = ()
 
 
 def _fmt_lat(lat: float) -> tuple[str, str]:
@@ -195,7 +260,7 @@ class NmeaSimulator:
             if isinstance(scenario, Dropout) and (
                 scenario.begin_at_s <= elapsed < scenario.begin_at_s + scenario.duration_s
             ):
-                yield SimFrame(true_unix, None, None)
+                yield SimFrame(true_unix, None, None, ())
                 continue
 
             # Time as reported by the (possibly spoofed) receiver.
@@ -233,4 +298,9 @@ class NmeaSimulator:
                 f"GPGGA,{hhmmss},{lat_s},{lat_h},{lon_s},{lon_h},"
                 f"1,08,1.0,{self._site.altitude_m:.1f},M,0.0,M,,"
             )
-            yield SimFrame(true_unix, rmc, gga)
+            if isinstance(scenario, Cn0Uniform) and elapsed >= scenario.begin_at_s:
+                uniform = int(round(scenario.cn0_dbhz))
+                gsv = _gsv_cycle(lambda _elev: uniform)
+            else:
+                gsv = _gsv_cycle(_healthy_cn0)
+            yield SimFrame(true_unix, rmc, gga, gsv)

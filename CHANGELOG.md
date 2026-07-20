@@ -5,6 +5,18 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **C/N₀ spread spoofing tell.** New `gps_cn0_spread` integrity channel — the
+  std-dev of per-satellite C/N₀ across the constellation, parsed from GSV
+  sentences. Genuine sky signals vary with elevation (wide spread); a
+  simulator/spoofer transmits at uniform power (spread collapses toward zero),
+  which trips the step + CUSUM detectors. Rides the existing NMEA source (no new
+  flag; present whenever the receiver emits GSV) and is auto-shown on the
+  dashboard. New `cn0_uniform` simulator scenario (`atri-sangam-demo`/`-run`)
+  reproduces the collapse offline. Adds GSV parsing to the NMEA parser.
+
 ## [0.1.2] — 2026-07-20
 
 ### Added

@@ -2,10 +2,11 @@
 
 ## Purpose
 
-Parse GPS receiver output (NMEA 0183 RMC/GGA) and convert valid fixes into
+Parse GPS receiver output (NMEA 0183 RMC/GGA/GSV) and convert valid fixes into
 integrity residuals against the surveyed fixed site: `gps_time_offset`
 (seconds vs. the local clock) and `gps_position_error` (meters vs. the
-surveyed antenna position).
+surveyed antenna position). GSV sentences additionally feed the per-satellite
+C/N₀ integrity channel (see the `cn0-integrity` spec).
 
 ## Requirements
 
@@ -54,3 +55,17 @@ fabricated zeros.
 - **GIVEN** an RMC sentence with status `V`
 - **WHEN** the sample factory processes the sentence
 - **THEN** it returns an empty list
+
+### Requirement: GSV satellite-view parsing
+
+The system SHALL parse GSV sentences into per-satellite views (PRN, elevation,
+azimuth, C/N₀), reading satellite records in groups of four after the three
+header fields and tolerating a short trailing group. A blank C/N₀ field means
+"in view, not tracked" and SHALL be represented as `None`, never `0`. Malformed
+fields SHALL raise `NmeaParseError`.
+
+#### Scenario: Blank SNR is missing, not zero
+
+- **GIVEN** a GSV sentence with a satellite whose C/N₀ field is blank
+- **WHEN** the sentence is parsed
+- **THEN** that satellite's C/N₀ is `None` (excluded from statistics), not `0`

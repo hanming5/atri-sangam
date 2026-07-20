@@ -57,6 +57,7 @@ class SimulatorSource:
         for frame in self._sim.frames(self._duration, self._scenario, self._rate):
             if frame.rmc is not None:  # dropout frames are silence — staleness handles them
                 yield frame.rmc
+                yield from frame.gsv  # satellites-in-view cycle (C/N0 channel)
 
     def close(self) -> None:
         pass

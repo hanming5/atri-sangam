@@ -19,8 +19,11 @@ class TestSimulatorSource:
         sim = NmeaSimulator(SITE, START, seed=1)
         src = SimulatorSource(sim, duration_s=5.0, scenario=Clean(), rate_hz=1.0)
         lines = list(src.lines())
-        assert len(lines) == 5
-        assert all(line.startswith("$") and "RMC" in line for line in lines)
+        assert all(line.startswith("$") for line in lines)
+        rmc = [ln for ln in lines if "RMC" in ln]
+        gsv = [ln for ln in lines if "GSV" in ln]
+        assert len(rmc) == 5              # one fix per frame
+        assert gsv, "each frame also emits its GSV satellites-in-view cycle"
         src.close()
 
     def test_skips_dropout_frames(self):
@@ -30,7 +33,8 @@ class TestSimulatorSource:
             sim, duration_s=10.0, scenario=Dropout(begin_at_s=2.0, duration_s=4.0)
         )
         lines = list(src.lines())
-        assert len(lines) == 6  # 10 frames minus 4 dropped
+        # 6 non-dropout frames survive; dropout frames emit neither RMC nor GSV.
+        assert len([ln for ln in lines if "RMC" in ln]) == 6
 
     def test_satisfies_protocol(self):
         sim = NmeaSimulator(SITE, START, seed=1)

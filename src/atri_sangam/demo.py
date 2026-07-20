@@ -16,8 +16,10 @@ from .collectors.gps import GpsSampleFactory
 from .config import MonitorConfig, SiteConfig
 from .discrepancy.engine import DiscrepancyEngine
 from .exceptions import AtriSangamError
+from .collectors.cn0 import Cn0Collector
 from .simulators.nmea_sim import (
     Clean,
+    Cn0Uniform,
     Dropout,
     NmeaSimulator,
     PositionJump,
@@ -40,6 +42,7 @@ _SCENARIOS: dict[str, Scenario] = {
     "time_walk": TimeWalk(rate_s_per_s=0.002, begin_at_s=10.0),
     "position_jump": PositionJump(east_m=80.0, north_m=60.0, at_s=60.0),
     "dropout": Dropout(begin_at_s=30.0, duration_s=45.0),
+    "cn0_uniform": Cn0Uniform(begin_at_s=30.0),
 }
 
 
@@ -69,6 +72,7 @@ def run_scenario(
     config = MonitorConfig(site=DEMO_SITE)
     engine = DiscrepancyEngine(config, store=store)
     factory = GpsSampleFactory(DEMO_SITE)
+    cn0 = Cn0Collector()
     sim = NmeaSimulator(
         DEMO_SITE, datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc), seed=42
     )
@@ -77,6 +81,9 @@ def run_scenario(
         if frame.rmc is not None:
             for sample in factory.samples_from_rmc(frame.rmc, frame.true_unix_time):
                 engine.ingest(sample)
+            for line in frame.gsv:
+                for sample in cn0.feed(line, frame.true_unix_time):
+                    engine.ingest(sample)
         engine.check_staleness(frame.true_unix_time)
     return engine
 

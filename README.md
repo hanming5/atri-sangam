@@ -47,8 +47,9 @@ The full channel set, including the opt-in independent-time references
 
 ```mermaid
 flowchart LR
-    GPS[GPS receiver<br/>NMEA RMC/GGA] --> gto[gps_time_offset]
+    GPS[GPS receiver<br/>NMEA RMC/GGA/GSV] --> gto[gps_time_offset]
     GPS --> gpe[gps_position_error]
+    GPS --> cn0[gps_cn0_spread]
     HOLD[Local clock<br/>holdover model] --> hr[holdover_residual]
     SOLAR[Solar predictor<br/>+ sensor*] --> ser[solar_elevation_residual]
 
@@ -57,7 +58,7 @@ flowchart LR
     WWVB[WWVB edge capture*] --> wto[wwvb_time_offset]
     RT[Roughtime client*<br/>Ed25519-verified] --> rto[roughtime_time_offset]
 
-    gto & gpe & hr & ser & nto & ncs & wto & rto --> ENG{{DiscrepancyEngine}}
+    gto & gpe & cn0 & hr & ser & nto & ncs & wto & rto --> ENG{{DiscrepancyEngine}}
     ENG --> STEP[step]
     ENG --> CUSUM[cusum]
     ENG --> STALE[staleness]
@@ -84,15 +85,22 @@ Three detector layers, because attacks come in three flavors:
 Every alarm carries provenance — channel, detector, value, threshold — so an
 operator sees an explainable event, not an opaque red light.
 
+Beyond cross-referencing independent clocks, one channel reads the GPS signal
+itself: **`gps_cn0_spread`** is the std-dev of per-satellite C/N₀ across the
+constellation (from GSV sentences). Genuine sky signals fade with elevation, so
+a healthy sky has a wide spread; a simulator/spoofer transmits every channel at
+equal power, collapsing the spread toward zero — the collapse trips step + CUSUM.
+
 ## Quickstart
 
 ```bash
 pip install -e .[dev]          # core is stdlib-only; dev adds pytest
-pytest                          # 171 tests, all against simulated/mock data
+pytest                          # full suite, all against simulated/mock data
 
 atri-sangam-demo --scenario time_walk      # slow spoof → CUSUM alarms
 atri-sangam-demo --scenario position_jump  # 100 m jump → step alarm
 atri-sangam-demo --scenario dropout        # jamming → staleness alarms
+atri-sangam-demo --scenario cn0_uniform    # uniform C/N₀ → gps_cn0_spread alarms
 atri-sangam-demo --scenario clean          # healthy GPS → zero alarms
 
 # Two-stream proof (no hardware): simulated GPS vs an independent NTP channel.
