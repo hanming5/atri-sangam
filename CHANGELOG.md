@@ -5,6 +5,23 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **TimescaleDB store.** Persistence is now a pluggable backend behind a `Store`
+  protocol: the daemon and dashboard select `--store sqlite` (default) or
+  `--store timescale --dsn <postgres-url>`. The TimescaleDB backend (new
+  `[timescale]` extra, psycopg 3) stores samples/alarms as hypertables with the
+  same `Sample`/`Alarm` round-trip as SQLite; the driver is resolved lazily and
+  fail-fast so the core stays standard-library only. The connection is
+  injectable, so the store logic is fully offline-testable.
+
+### Changed
+- The engine and dashboard now depend on the `Store` protocol rather than
+  `SqliteStore` directly; a store factory (`open_store`) builds a backend by
+  name. The dashboard's `--db` is no longer argparse-required (it depends on the
+  chosen `--store`).
+
 ## [0.1.5] — 2026-07-20
 
 ### Added

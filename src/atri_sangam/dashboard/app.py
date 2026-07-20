@@ -21,12 +21,13 @@ from __future__ import annotations
 
 from ..config import MonitorConfig, SiteConfig
 from ..exceptions import AtriSangamError
+from ..storage.base import Store
 from ..storage.store import SqliteStore
 
 _STATUS_COLORS = {"ok": "#2e7d32", "alarm": "#c62828", "stale": "#f9a825"}
 
 
-def create_app(store: SqliteStore, config: MonitorConfig, refresh_ms: int = 2000):
+def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
     """Build the Dash application bound to a store.
 
     Args:
@@ -133,7 +134,7 @@ def create_app(store: SqliteStore, config: MonitorConfig, refresh_ms: int = 2000
 def build_serve(argv: list[str] | None = None):
     """Parse live-dashboard args and assemble what :func:`create_app` needs.
 
-    Opens the daemon's on-disk database read-only (fail-fast on a missing path)
+    Opens the daemon's database read-only (fail-fast) via the selected backend
     and builds a matching config. Kept free of any Dash import so the wiring is
     unit-testable without the optional ``[dashboard]`` extra installed.
 
@@ -141,21 +142,38 @@ def build_serve(argv: list[str] | None = None):
         ``(store, config, refresh_ms, port)``.
 
     Raises:
-        StorageError: If ``--db`` does not exist or cannot be opened read-only.
+        ConfigError: Missing target for the selected ``--store``, or a backend
+            fail-fast (e.g. a missing optional extra).
+        StorageError: The backend cannot be opened read-only.
     """
     import argparse
+
+    from ..exceptions import ConfigError
+    from ..storage.factory import open_store
 
     parser = argparse.ArgumentParser(
         prog="atri-sangam-dashboard",
         description="Live PNT-integrity dashboard over a running monitor's database.",
     )
-    parser.add_argument("--db", required=True, help="path to the daemon's --db file")
+    parser.add_argument("--db", default=None, help="SQLite path (--store sqlite)")
+    parser.add_argument(
+        "--store", choices=["sqlite", "timescale"], default="sqlite",
+        help="persistence backend the daemon writes to (default sqlite)",
+    )
+    parser.add_argument("--dsn", default=None, help="Postgres DSN (--store timescale)")
     parser.add_argument("--name", default="site", help="site name shown in the title")
     parser.add_argument("--port", type=int, default=8050)
     parser.add_argument("--refresh-ms", type=int, default=2000, help="UI poll interval")
     args = parser.parse_args(argv)
 
-    store = SqliteStore.open_readonly(args.db)
+    if args.store == "timescale":
+        if not args.dsn:
+            raise ConfigError("--store timescale requires --dsn")
+        store = open_store("timescale", args.dsn, read_only=True)
+    else:
+        if not args.db:
+            raise ConfigError("--store sqlite requires --db")
+        store = open_store("sqlite", args.db, read_only=True)
     config = MonitorConfig(
         site=SiteConfig(name=args.name, latitude_deg=0.0, longitude_deg=0.0)
     )

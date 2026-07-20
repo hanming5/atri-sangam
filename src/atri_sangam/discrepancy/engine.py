@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from ..config import MonitorConfig
 from ..models import Alarm, ChannelStatus, Sample
-from ..storage.store import SqliteStore
+from ..storage.base import Store
 from .cusum import CusumDetector
 from .step import StepDetector
 
@@ -41,11 +41,11 @@ class DiscrepancyEngine:
 
     Args:
         config: Engine configuration (site + detector bundles).
-        store: Optional :class:`~atri_sangam.storage.store.SqliteStore`; when
+        store: Optional :class:`~atri_sangam.storage.base.Store`; when
             provided, every sample and alarm is persisted.
     """
 
-    def __init__(self, config: MonitorConfig, store: SqliteStore | None = None) -> None:
+    def __init__(self, config: MonitorConfig, store: Store | None = None) -> None:
         self._config = config
         self._store = store
         self._channels: dict[str, _ChannelState] = {}

@@ -158,10 +158,23 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
 ```
 
 The monitor runs one thread per source/collector behind a single lock, derives
-holdover from the GPS time offset, and persists samples + alarms to SQLite.
-**NTP is opt-in:** pass `--ntp-server HOST` (repeat it) to enable the network
-time channel — omit it entirely for an air-gapped site. A sample systemd unit
-is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
+holdover from the GPS time offset, and persists samples + alarms to a pluggable
+store. **NTP is opt-in:** pass `--ntp-server HOST` (repeat it) to enable the
+network time channel — omit it entirely for an air-gapped site. A sample systemd
+unit is at `src/atri_sangam/runner/deploy/atri-sangam.service`.
+
+**Persistence backend.** SQLite is the default (`--db`), stdlib-only and ideal
+for an air-gapped site. For a larger or multi-node deployment, persist to
+TimescaleDB instead (samples/alarms as hypertables) — needs the `[timescale]`
+extra:
+
+```bash
+pip install -e .[timescale]
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
+    --store timescale --dsn "postgresql://user:pass@host:5432/atri"
+# point the dashboard at the same database:
+atri-sangam-dashboard --store timescale --dsn "postgresql://user:pass@host:5432/atri"
+```
 
 **Roughtime (cryptographically-verified network time)** is available as a third
 stream in the `atri-sangam-compare` demo, verifying Ed25519 signatures and Merkle
