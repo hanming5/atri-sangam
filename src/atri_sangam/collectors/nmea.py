@@ -188,12 +188,15 @@ class GsvMessage:
     """Parsed ``$xxGSV`` — one message of a multi-message satellites-in-view cycle.
 
     Attributes:
+        talker: Two-character talker id (e.g. ``"GP"`` GPS, ``"GL"`` GLONASS)
+            identifying the constellation this cycle reports.
         msg_count: Total messages in this cycle.
         msg_num: 1-based index of this message within the cycle.
         sats_in_view: Total satellites in view reported by the cycle.
         sats: The (up to four) satellite views carried by this message.
     """
 
+    talker: str
     msg_count: int
     msg_num: int
     sats_in_view: int
@@ -232,6 +235,7 @@ def parse_gsv(sentence: str) -> GsvMessage:
     f = payload.split(",")
     if len(f) < 4 or not f[0].endswith("GSV"):
         raise NmeaParseError(f"not a GSV sentence: {payload[:20]!r}")
+    talker = f[0][:-3]  # "$GPGSV" payload is "GPGSV" -> "GP"
     try:
         msg_count = int(f[1])
         msg_num = int(f[2])
@@ -253,7 +257,7 @@ def parse_gsv(sentence: str) -> GsvMessage:
         azim = _opt_float(group[2] if len(group) > 2 else "", "azimuth")
         snr = _opt_float(group[3] if len(group) > 3 else "", "snr")
         sats.append(SatView(prn, elev, azim, snr))
-    return GsvMessage(msg_count, msg_num, sats_in_view, sats)
+    return GsvMessage(talker, msg_count, msg_num, sats_in_view, sats)
 
 
 def parse_gga(sentence: str) -> GgaData:

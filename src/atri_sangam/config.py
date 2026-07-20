@@ -152,19 +152,23 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
                 cusum=CusumConfig(k=0.01, h=0.3),
                 max_sample_age_s=120.0,
             ),
-            # C/N0 spread: the tell is a *downward* collapse toward uniform
-            # power. Target is the healthy sky baseline (~6 dB-Hz for the
-            # simulator constellation); a collapse to ~0 trips both step and the
-            # CUSUM S- arm. Tune target/threshold to your own receiver's
-            # in-view geometry. An unusually *high* spread also trips the
-            # symmetric step detector — rare, and arguably worth flagging.
-            models.CH_GPS_CN0_SPREAD: DetectorConfig(
-                step=StepConfig(threshold=3.0, target=6.0),
-                cusum=CusumConfig(k=0.5, h=4.0, target=6.0),
-                max_sample_age_s=10.0,
-            ),
         }
     )
+
+
+# C/N0 spread: the tell is a *downward* collapse toward uniform power. Target is
+# the healthy sky baseline (~6 dB-Hz for the simulator constellation); a collapse
+# to ~0 trips both step and the CUSUM S- arm. Applied to every `*_cn0_spread`
+# channel (one per constellation) via `detector_for`, so new constellations need
+# no config entry. Tune target/threshold to your own receiver's in-view
+# geometry. An unusually *high* spread also trips the symmetric step detector —
+# rare, and arguably worth flagging.
+CN0_SPREAD_SUFFIX = "_cn0_spread"
+CN0_DETECTOR = DetectorConfig(
+    step=StepConfig(threshold=3.0, target=6.0),
+    cusum=CusumConfig(k=0.5, h=4.0, target=6.0),
+    max_sample_age_s=10.0,
+)
 
 
 # Fallback for channels registered at runtime without explicit config.
@@ -189,5 +193,15 @@ class MonitorConfig:
     detectors: Mapping[str, DetectorConfig] = field(default_factory=_default_detectors)
 
     def detector_for(self, channel: str) -> DetectorConfig:
-        """Return the detector bundle for ``channel`` (falling back to default)."""
-        return self.detectors.get(channel, FALLBACK_DETECTOR)
+        """Return the detector bundle for ``channel``.
+
+        Resolution order: an explicit ``detectors`` entry (deployment override),
+        then the shared C/N0 detector for any ``*_cn0_spread`` constellation
+        channel, then :data:`FALLBACK_DETECTOR`.
+        """
+        explicit = self.detectors.get(channel)
+        if explicit is not None:
+            return explicit
+        if channel.endswith(CN0_SPREAD_SUFFIX):
+            return CN0_DETECTOR
+        return FALLBACK_DETECTOR

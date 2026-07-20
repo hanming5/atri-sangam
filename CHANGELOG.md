@@ -5,6 +5,23 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Multi-constellation C/N₀.** The C/N₀ spread tell is now computed
+  independently per GNSS constellation: GSV cycles are assembled per talker id
+  and emitted on `<constellation>_cn0_spread` channels (`gps_cn0_spread`,
+  `glonass_cn0_spread`, `galileo_cn0_spread`, …), each auto-resolving the shared
+  C/N₀ detector. A spoof that flattens one constellation alarms on that channel
+  while the others stay healthy. The simulator now emits GPS + GLONASS, and
+  `Cn0Uniform` takes an optional `talkers` filter to flatten a subset.
+  `gps_cn0_spread` is unchanged, so GPS-only receivers behave as before.
+
+### Changed
+- `MonitorConfig.detector_for` resolves any `*_cn0_spread` channel to the shared
+  C/N₀ detector (explicit `detectors` entries still win), replacing the single
+  hard-coded `gps_cn0_spread` entry.
+
 ## [0.1.3] — 2026-07-20
 
 ### Added

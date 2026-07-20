@@ -17,6 +17,15 @@ def test_cn0_spread_has_dedicated_detector():
     assert det.step.target > 0.0
 
 
+def test_any_constellation_cn0_channel_resolves_cn0_detector():
+    # Channels created at runtime per constellation must get the cn0 tuning,
+    # not the generic fallback (target 0).
+    for channel in ("glonass_cn0_spread", "galileo_cn0_spread", "beidou_cn0_spread"):
+        det = _CFG.detector_for(channel)
+        assert det.step.target > 0.0, channel
+        assert det.step.target == _CFG.detector_for(CH_GPS_CN0_SPREAD).step.target
+
+
 def test_healthy_spread_is_quiet():
     det = StepDetector(_CFG.detector_for(CH_GPS_CN0_SPREAD).step)
     assert det.update(Sample(CH_GPS_CN0_SPREAD, 1.0, 5.967)) is None

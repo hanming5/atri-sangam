@@ -12,6 +12,13 @@ def _gsv(payload: str) -> str:
     return f"${payload}*{compute_checksum(payload)}"
 
 
+def test_parse_gsv_extracts_talker():
+    gps = parse_gsv(_gsv("GPGSV,1,1,01,05,10,050,40"))
+    glo = parse_gsv(_gsv("GLGSV,1,1,01,70,20,120,44"))
+    assert gps.talker == "GP"
+    assert glo.talker == "GL"
+
+
 def test_parse_gsv_reads_snr_per_sat():
     # 3-of-3 in a cycle: total_msgs=3, msg_num=2, sats_in_view=11, 4 SVs.
     msg = parse_gsv(_gsv("GPGSV,3,2,11,14,45,090,42,16,30,180,38,18,60,270,47,22,10,300,33"))

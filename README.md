@@ -49,7 +49,7 @@ The full channel set, including the opt-in independent-time references
 flowchart LR
     GPS[GPS receiver<br/>NMEA RMC/GGA/GSV] --> gto[gps_time_offset]
     GPS --> gpe[gps_position_error]
-    GPS --> cn0[gps_cn0_spread]
+    GPS --> cn0["&lt;constellation&gt;_cn0_spread<br/>(gps, glonass, …)"]
     HOLD[Local clock<br/>holdover model] --> hr[holdover_residual]
     SOLAR[Solar predictor<br/>+ sensor*] --> ser[solar_elevation_residual]
 
@@ -85,11 +85,14 @@ Three detector layers, because attacks come in three flavors:
 Every alarm carries provenance — channel, detector, value, threshold — so an
 operator sees an explainable event, not an opaque red light.
 
-Beyond cross-referencing independent clocks, one channel reads the GPS signal
-itself: **`gps_cn0_spread`** is the std-dev of per-satellite C/N₀ across the
-constellation (from GSV sentences). Genuine sky signals fade with elevation, so
-a healthy sky has a wide spread; a simulator/spoofer transmits every channel at
-equal power, collapsing the spread toward zero — the collapse trips step + CUSUM.
+Beyond cross-referencing independent clocks, one family of channels reads the
+GPS signal itself: **`<constellation>_cn0_spread`** (e.g. `gps_cn0_spread`,
+`glonass_cn0_spread`) is the std-dev of per-satellite C/N₀ across a constellation
+(from GSV sentences). Genuine sky signals fade with elevation, so a healthy sky
+has a wide spread; a simulator/spoofer transmits every channel at equal power,
+collapsing the spread toward zero — the collapse trips step + CUSUM. Each
+constellation is judged independently, so a spoof that flattens one (GPS) alarms
+while another (GLONASS) stays healthy.
 
 ## Quickstart
 
