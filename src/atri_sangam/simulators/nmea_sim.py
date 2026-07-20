@@ -105,6 +105,10 @@ class Cn0Uniform:
     Attributes:
         begin_at_s: Scenario time at which the flattening starts.
         cn0_dbhz: The uniform C/N0 every satellite is reported at.
+        talkers: NMEA talker ids to flatten, e.g. ``{"GP"}`` for GPS only or
+            ``{"GP", "GL"}``; ``None`` (default) flattens every emitted
+            constellation. Note these are talker ids (``"GP"``/``"GL"``), not the
+            channel slugs (``"gps"``/``"glonass"``) — a slug matches nothing.
     """
 
     begin_at_s: float = 0.0
