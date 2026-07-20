@@ -26,6 +26,7 @@ dependencies = []
 dashboard = ["dash>=2.14", "plotly>=5.18"]
 roughtime = ["cryptography>=42"]
 serial = ["pyserial>=3.5"]
+gpio = ["gpiod>=2.1"]
 dev = ["pytest>=7.4", "pytest-cov>=4.1"]
 
 [project.scripts]

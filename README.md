@@ -137,6 +137,12 @@ atri-sangam-run --source serial --serial-port /dev/ttyUSB0 --lat <LAT> --lon <LO
 mkfifo /run/wwvb.edges          # your GPIO/serial capture script appends records here
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --wwvb-edge-source /run/wwvb.edges
 
+# ...or read the module's envelope pin directly off a GPIO line (no bridge
+# script). Needs the [gpio] extra (libgpiod v2); works on any SBC, not just Pi.
+pip install -e .[gpio]
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
+    --wwvb-gpio-chip /dev/gpiochip0 --wwvb-gpio-line 17   # add --wwvb-gpio-invert if needed
+
 # Add an independent NTP time channel (opt-in). Two or more servers turn on
 # Byzantine consensus: a minority of lying servers is out-voted and flagged.
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \

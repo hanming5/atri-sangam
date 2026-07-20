@@ -43,15 +43,47 @@ drive the channel by appending records to a file, FIFO, or serial device.
 - **WHEN** its edges are read
 - **THEN** only the valid `(timestamp, is_low)` edges are yielded
 
+### Requirement: GPIO edge-source backend
+
+The system SHALL provide a GPIO backend that reads a WWVB module's envelope pin
+directly and yields the same `(timestamp, is_low)` edge stream as the record
+source, so no external bridge script is required. A falling edge SHALL map to
+carrier-reduced (`is_low`) unless inverted. The hardware library (libgpiod v2,
+the `[gpio]` extra) SHALL be resolved lazily and only when no reader is injected,
+raising `ConfigError` at construction if the extra is missing or the chip/line
+is unavailable (fail-fast). Edge timestamps SHALL use the wall-clock (REALTIME)
+event clock, so the decoded reading's on-time reference is comparable to the
+local clock. The backend SHALL be offline-testable via an injected reader.
+
+#### Scenario: GPIO source drives the decoder
+
+- **GIVEN** a fake reader emitting the raw `(timestamp, is_rising)` edges of an
+  aligned WWVB minute
+- **WHEN** the GPIO edge source feeds the capture receiver
+- **THEN** the minute decodes with the falling edge of second 0 as its reference
+
+#### Scenario: Missing GPIO extra fails fast
+
+- **GIVEN** the `[gpio]` extra is not installed and no reader is injected
+- **WHEN** the GPIO edge source is constructed
+- **THEN** `ConfigError` is raised
+
 ### Requirement: Opt-in daemon wiring
 
-The runner SHALL enable the WWVB channel only when `--wwvb-edge-source` names a
-record stream, running a blocking reader thread that ingests each decoded
-reading under the monitor's single lock, and SHALL leave the channel disabled
-otherwise.
+The runner SHALL enable the WWVB channel over either backend — a
+`--wwvb-edge-source` record stream or a `--wwvb-gpio-line` GPIO pin — running a
+blocking reader thread that ingests each decoded reading under the monitor's
+single lock. The two backends are mutually exclusive, and the channel SHALL be
+disabled when neither is given.
 
 #### Scenario: No edge source leaves WWVB off
 
-- **GIVEN** no `--wwvb-edge-source` argument
+- **GIVEN** neither `--wwvb-edge-source` nor `--wwvb-gpio-line`
 - **WHEN** the monitor is built
 - **THEN** no WWVB collector is wired
+
+#### Scenario: Both backends is a configuration error
+
+- **GIVEN** both `--wwvb-edge-source` and `--wwvb-gpio-line`
+- **WHEN** the monitor is built
+- **THEN** `ConfigError` is raised
