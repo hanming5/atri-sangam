@@ -18,6 +18,11 @@ emit exactly one `gps_cn0_spread` sample per completed cycle: the population
 standard deviation of the C/N₀ of the satellites reporting a valid (non-blank)
 C/N₀. Satellites with a blank C/N₀ SHALL be excluded from the statistic.
 
+Cycles are keyed on the GSV message index, not the talker id: one talker's cycle
+is treated as the constellation. A multi-GNSS receiver interleaving several
+talkers (`$GPGSV`, `$GLGSV`, …) therefore emits one sample per talker per epoch;
+per-constellation separation is future work.
+
 #### Scenario: Uniform power collapses the spread
 
 - **GIVEN** a GSV cycle in which every tracked satellite reports equal C/N₀

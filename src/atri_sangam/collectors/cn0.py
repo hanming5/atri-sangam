@@ -10,6 +10,13 @@ population standard deviation of the tracked satellites' C/N0.
 Stateful by necessity (a cycle spans messages), so it is kept separate from the
 pure :class:`~atri_sangam.collectors.gps.GpsSampleFactory`.
 
+Single-constellation assumption: cycles are keyed on ``msg_num`` only, not the
+talker id, so one talker's GSV cycle is taken as *the* constellation. A
+multi-GNSS receiver that interleaves ``$GPGSV`` then ``$GLGSV`` would close one
+cycle per talker and emit several per-epoch samples (each a per-constellation
+subset spread). Per-constellation handling is future work; for now feed a
+single talker's GSV, or accept one sample per talker.
+
 Spec: ``openspec/specs/cn0-integrity/spec.md``.
 """
 
