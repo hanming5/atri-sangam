@@ -15,6 +15,7 @@ import logging
 import os
 from datetime import datetime, timezone
 
+from ..collectors.cn0 import Cn0Collector
 from ..collectors.gps import GpsSampleFactory
 from ..collectors.holdover import HoldoverModel
 from ..collectors.ntp import NtpCollector, SntpClient
@@ -25,7 +26,14 @@ from ..collectors.wwvb_capture import EdgeRecordSource, WwvbCaptureReceiver
 from ..config import MonitorConfig, SiteConfig
 from ..discrepancy.engine import DiscrepancyEngine
 from ..exceptions import ConfigError
-from ..simulators.nmea_sim import Clean, Dropout, NmeaSimulator, PositionJump, TimeWalk
+from ..simulators.nmea_sim import (
+    Clean,
+    Cn0Uniform,
+    Dropout,
+    NmeaSimulator,
+    PositionJump,
+    TimeWalk,
+)
 from ..storage.store import SqliteStore
 from .config import RunnerConfig
 from .monitor import Monitor
@@ -36,6 +44,7 @@ _SCENARIOS = {
     "time_walk": lambda: TimeWalk(rate_s_per_s=0.001, begin_at_s=60.0),
     "position_jump": lambda: PositionJump(east_m=100.0, north_m=0.0, at_s=60.0),
     "dropout": lambda: Dropout(begin_at_s=60.0, duration_s=30.0),
+    "cn0_uniform": lambda: Cn0Uniform(begin_at_s=60.0),
 }
 
 
@@ -196,6 +205,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
         ntp_collector=ntp_collector,
         wwvb_collector=wwvb_collector,
         roughtime_collector=roughtime_collector,
+        cn0_collector=Cn0Collector(),
         config=config,
     )
     return monitor, store

@@ -1,4 +1,4 @@
-"""Minimal, dependency-free NMEA 0183 parsing (RMC + GGA).
+"""Minimal, dependency-free NMEA 0183 parsing (RMC + GGA + GSV).
 
 Only the sentences and fields the integrity monitor needs are implemented;
 the point is auditable correctness, not full NMEA coverage. All failures
@@ -163,6 +163,97 @@ def parse_rmc(sentence: str) -> RmcData:
     except ValueError as exc:
         raise NmeaParseError(f"invalid speed field: {f[7]!r}") from exc
     return RmcData(time_utc, lat, lon, valid, speed)
+
+
+@dataclass(frozen=True, slots=True)
+class SatView:
+    """One satellite's GSV view.
+
+    Attributes:
+        prn: Satellite PRN / id.
+        elevation_deg: Elevation in degrees; ``None`` if the field is blank.
+        azimuth_deg: Azimuth in degrees; ``None`` if the field is blank.
+        snr_dbhz: Carrier-to-noise density (dB-Hz); ``None`` when the SV is
+            in view but not tracked (a blank SNR field is missing data, not 0).
+    """
+
+    prn: int
+    elevation_deg: float | None
+    azimuth_deg: float | None
+    snr_dbhz: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class GsvMessage:
+    """Parsed ``$xxGSV`` — one message of a multi-message satellites-in-view cycle.
+
+    Attributes:
+        msg_count: Total messages in this cycle.
+        msg_num: 1-based index of this message within the cycle.
+        sats_in_view: Total satellites in view reported by the cycle.
+        sats: The (up to four) satellite views carried by this message.
+    """
+
+    msg_count: int
+    msg_num: int
+    sats_in_view: int
+    sats: list[SatView]
+
+
+def _opt_float(value: str, what: str) -> float | None:
+    """Parse an optional numeric GSV field: blank -> ``None``."""
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError as exc:
+        raise NmeaParseError(f"invalid GSV {what} field: {value!r}") from exc
+
+
+def parse_gsv(sentence: str) -> GsvMessage:
+    """Parse a GSV (satellites in view) sentence.
+
+    Satellite records follow the three header fields in groups of four
+    (prn, elevation, azimuth, SNR); a trailing group may be short when fewer
+    than four satellites remain. A blank SNR field means "in view, not tracked"
+    and is returned as ``None``.
+
+    Args:
+        sentence: Full ``$xxGSV`` sentence with valid checksum.
+
+    Returns:
+        :class:`GsvMessage`.
+
+    Raises:
+        NmeaParseError: Wrong sentence type or malformed fields.
+        NmeaChecksumError: Bad checksum.
+    """
+    payload = validate_sentence(sentence)
+    f = payload.split(",")
+    if len(f) < 4 or not f[0].endswith("GSV"):
+        raise NmeaParseError(f"not a GSV sentence: {payload[:20]!r}")
+    try:
+        msg_count = int(f[1])
+        msg_num = int(f[2])
+        sats_in_view = int(f[3])
+    except ValueError as exc:
+        raise NmeaParseError(f"invalid GSV header fields: {payload[:20]!r}") from exc
+
+    sats: list[SatView] = []
+    records = f[4:]
+    for i in range(0, len(records), 4):
+        group = records[i : i + 4]
+        if not group[0]:
+            continue  # padding / empty slot
+        try:
+            prn = int(group[0])
+        except ValueError as exc:
+            raise NmeaParseError(f"invalid GSV prn field: {group[0]!r}") from exc
+        elev = _opt_float(group[1] if len(group) > 1 else "", "elevation")
+        azim = _opt_float(group[2] if len(group) > 2 else "", "azimuth")
+        snr = _opt_float(group[3] if len(group) > 3 else "", "snr")
+        sats.append(SatView(prn, elev, azim, snr))
+    return GsvMessage(msg_count, msg_num, sats_in_view, sats)
 
 
 def parse_gga(sentence: str) -> GgaData:

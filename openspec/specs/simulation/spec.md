@@ -3,17 +3,18 @@
 ## Purpose
 
 Generate deterministic, checksum-valid NMEA streams for a fixed site under
-injectable attack scenarios (Clean, TimeWalk, PositionJump, Dropout). The
-simulator is simultaneously the test suite's mock-data source, the demo
-driver, and a red-team tool for validating deployed thresholds.
+injectable attack scenarios (Clean, TimeWalk, PositionJump, Dropout,
+Cn0Uniform). The simulator is simultaneously the test suite's mock-data source,
+the demo driver, and a red-team tool for validating deployed thresholds.
 
 ## Requirements
 
 ### Requirement: Valid and deterministic output
 
-The simulator SHALL emit RMC/GGA sentences with correct checksums, and the
+The simulator SHALL emit RMC/GGA/GSV sentences with correct checksums, and the
 same (site, start time, seed, scenario) inputs SHALL produce byte-identical
-streams.
+streams. Cn0Uniform SHALL flatten per-satellite C/N₀ in the GSV cycle from its
+start; other scenarios SHALL emit an elevation-dependent (wide) C/N₀ spread.
 
 #### Scenario: Reproducible stream
 

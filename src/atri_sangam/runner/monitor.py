@@ -55,6 +55,7 @@ class Monitor:
         ntp_collector=None,
         wwvb_collector=None,
         roughtime_collector=None,
+        cn0_collector=None,
         config: RunnerConfig = RunnerConfig(),
         time_func: Callable[[], float] = time.time,
     ) -> None:
@@ -65,6 +66,7 @@ class Monitor:
         self._ntp = ntp_collector
         self._wwvb = wwvb_collector
         self._roughtime = roughtime_collector
+        self._cn0 = cn0_collector
         self._config = config
         self._time = time_func
         self._lock = threading.Lock()
@@ -75,7 +77,14 @@ class Monitor:
 
     # -- step bodies (unit-tested directly) -----------------------------
     def _nmea_step(self, line: str, local_unix_time: float) -> None:
-        """Ingest one NMEA line and update the derived holdover channel."""
+        """Ingest one NMEA line and update the derived holdover channel.
+
+        Lines are dispatched by sentence type: GSV feeds the C/N0-spread
+        collector, everything else takes the RMC fix path.
+        """
+        if line.split(",", 1)[0].endswith("GSV"):
+            self._cn0_step(line, local_unix_time)
+            return
         try:
             samples = self._gps.samples_from_rmc(line, local_unix_time)
         except NmeaParseError as exc:  # covers checksum errors too (subclass)
@@ -93,6 +102,17 @@ class Monitor:
                         self._holdover.residual_sample(gps_time.timestamp, gps_time.value)
                     )
                 self._holdover.update(gps_time.timestamp, gps_time.value)
+
+    def _cn0_step(self, line: str, local_unix_time: float) -> None:
+        """Feed one GSV sentence to the C/N0 collector; ingest any closed cycle."""
+        if self._cn0 is None:
+            return
+        samples = self._cn0.feed(line, local_unix_time)
+        if not samples:
+            return
+        with self._lock:
+            for sample in samples:
+                self._engine.ingest(sample)
 
     def _ntp_step(self) -> None:
         """Poll NTP once and ingest the resulting sample(s)."""
@@ -148,10 +168,16 @@ class Monitor:
         try:
             if self._source is None:
                 return
+            epoch_time: float | None = None
             for line in self._source.lines():
                 if self._stop.is_set():
                     break
-                self._nmea_step(line, self._time())
+                # One clock read per epoch: an RMC (the fix) opens a new epoch;
+                # the GSV sentences that follow it share that timestamp, so all
+                # of a frame's channels are stamped consistently.
+                if epoch_time is None or line.split(",", 1)[0].endswith("RMC"):
+                    epoch_time = self._time()
+                self._nmea_step(line, epoch_time)
         except Exception:  # noqa: BLE001 - one dead source must not kill the process
             logger.exception("NMEA reader thread crashed")
         finally:
