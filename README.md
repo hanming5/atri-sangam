@@ -42,6 +42,37 @@ antenna position has been surveyed once and is thereafter treated as truth.
                                            residual strips, event log]
 ```
 
+The full channel set, including the opt-in independent-time references
+(NTP consensus, WWVB radio, cryptographic Roughtime) the daemon can wire in:
+
+```mermaid
+flowchart LR
+    GPS[GPS receiver<br/>NMEA RMC/GGA] --> gto[gps_time_offset]
+    GPS --> gpe[gps_position_error]
+    HOLD[Local clock<br/>holdover model] --> hr[holdover_residual]
+    SOLAR[Solar predictor<br/>+ sensor*] --> ser[solar_elevation_residual]
+
+    NTP["NTP client(s)<br/>1 = single · ≥2 = consensus*"] --> nto[ntp_time_offset]
+    NTP -.->|≥2 servers| ncs[ntp_consensus_spread]
+    WWVB[WWVB edge capture*] --> wto[wwvb_time_offset]
+    RT[Roughtime client*<br/>Ed25519-verified] --> rto[roughtime_time_offset]
+
+    gto & gpe & hr & ser & nto & ncs & wto & rto --> ENG{{DiscrepancyEngine}}
+    ENG --> STEP[step]
+    ENG --> CUSUM[cusum]
+    ENG --> STALE[staleness]
+    STEP & CUSUM & STALE --> ALARM[Alarms w/ provenance]
+    ENG --> DB[(SQLite store<br/>WAL)]
+    ALARM --> DB
+    DB -->|read-only| DASH[atri-sangam-dashboard<br/>health pills · residual strips · event log]
+
+    linkStyle default stroke-width:1px
+```
+
+`*` = opt-in: NTP consensus needs `--ntp-server` twice or more, WWVB needs
+`--wwvb-edge-source`, Roughtime needs `--roughtime-server` + `--roughtime-pubkey`,
+and the solar sensor is optional hardware. Omit them all for an air-gapped site.
+
 Three detector layers, because attacks come in three flavors:
 
 | Layer       | Catches                                | Mechanism                       |

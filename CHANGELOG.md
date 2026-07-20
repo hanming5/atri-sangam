@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   daemon never contend on a lock. The `python -m atri_sangam.dashboard.app
   --scenario` demo path is unchanged.
 
+### Documentation
+- Mermaid architecture diagram in the README covering the full channel set,
+  including the opt-in NTP-consensus, WWVB, and Roughtime references.
+- Runner spec (`openspec/specs/runner/spec.md`) now documents the opt-in WWVB
+  and Roughtime channels — including Roughtime's mandatory Ed25519 trust anchor
+  and fail-fast configuration errors — closing a gap left after the 0.1.1
+  daemon wiring.
+
 ## [0.1.1] — 2026-07-19
 
 ### Added
