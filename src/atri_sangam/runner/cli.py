@@ -34,7 +34,8 @@ from ..simulators.nmea_sim import (
     PositionJump,
     TimeWalk,
 )
-from ..storage.store import SqliteStore
+from ..storage.base import Store
+from ..storage.factory import open_store
 from .config import RunnerConfig
 from .monitor import Monitor
 from .sources import GpsdSource, SerialSource, SimulatorSource
@@ -58,7 +59,15 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--gpsd-port", type=int, default=2947)
     p.add_argument("--serial-port", default="/dev/ttyUSB0")
     p.add_argument("--serial-baud", type=int, default=9600)
-    p.add_argument("--db", default="atri-sangam.db")
+    p.add_argument("--db", default="atri-sangam.db", help="SQLite path (--store sqlite)")
+    p.add_argument(
+        "--store", choices=["sqlite", "timescale"], default="sqlite",
+        help="persistence backend (default sqlite); timescale needs the [timescale] extra",
+    )
+    p.add_argument(
+        "--dsn", default=None, metavar="URL",
+        help="Postgres connection string for --store timescale",
+    )
     p.add_argument("--name", default="site")
     p.add_argument("--lat", type=float, required=True)
     p.add_argument("--lon", type=float, required=True)
@@ -209,7 +218,21 @@ def _build_wwvb_collector(args: argparse.Namespace):
     return None
 
 
-def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
+def _open_store_for(args: argparse.Namespace) -> Store:
+    """Open the persistence backend selected by ``--store`` (fail-fast).
+
+    Raises:
+        ConfigError: ``--store timescale`` without ``--dsn``, an unknown backend,
+            or a backend's own fail-fast (e.g. a missing optional extra).
+    """
+    if args.store == "timescale":
+        if not args.dsn:
+            raise ConfigError("--store timescale requires --dsn")
+        return open_store("timescale", args.dsn)
+    return open_store("sqlite", args.db)
+
+
+def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
     """Construct a ready-to-run Monitor and its store from parsed args.
 
     Raises:
@@ -218,7 +241,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, SqliteStore]:
     site = SiteConfig(
         name=args.name, latitude_deg=args.lat, longitude_deg=args.lon, altitude_m=args.alt_m
     )
-    store = SqliteStore(args.db)
+    store = _open_store_for(args)
     engine = DiscrepancyEngine(MonitorConfig(site=site), store=store)
 
     if args.source == "sim":

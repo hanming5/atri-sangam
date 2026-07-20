@@ -35,7 +35,10 @@ def test_build_serve_reads_existing_db(tmp_path):
 
 
 def test_build_serve_requires_db(tmp_path):
-    with pytest.raises(SystemExit):
+    # sqlite is the default backend; without --db there is no target to open.
+    from atri_sangam.exceptions import ConfigError
+
+    with pytest.raises(ConfigError):
         build_serve(["--name", "site"])
 
 
