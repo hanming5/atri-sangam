@@ -31,3 +31,24 @@ as a context manager.
 - **GIVEN** a store that has been closed
 - **WHEN** a sample write is attempted
 - **THEN** `StorageError` is raised
+
+### Requirement: Read-only viewer access
+
+The store SHALL offer a read-only open (`open_readonly`) for viewers such as the
+dashboard: it does not create or migrate the schema, refuses a nonexistent path
+by raising `StorageError` (fail-fast rather than creating an empty database),
+and raises `StorageError` on any write attempt. The on-disk store SHALL run in
+WAL journal mode so a read-only viewer and the committing writer do not contend
+on a single lock.
+
+#### Scenario: Read-only open of a missing path
+
+- **GIVEN** a path with no database file
+- **WHEN** `open_readonly` is called on it
+- **THEN** `StorageError` is raised
+
+#### Scenario: Read-only store rejects writes
+
+- **GIVEN** a store opened with `open_readonly`
+- **WHEN** a sample write is attempted
+- **THEN** `StorageError` is raised

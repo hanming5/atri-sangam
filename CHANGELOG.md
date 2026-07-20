@@ -5,6 +5,18 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Live dashboard.** New `atri-sangam-dashboard --db <path>` console script
+  points the Plotly Dash viewer at a running daemon's database and shows the
+  real streams live (health pills, residual strips, event log), replacing the
+  simulation-only view. The database is opened **read-only** (fail-fast on a
+  missing path — never silently created), so the viewer cannot disturb the
+  writer. The on-disk store now runs in **WAL** so a reader and the committing
+  daemon never contend on a lock. The `python -m atri_sangam.dashboard.app
+  --scenario` demo path is unchanged.
+
 ## [0.1.1] — 2026-07-19
 
 ### Added
