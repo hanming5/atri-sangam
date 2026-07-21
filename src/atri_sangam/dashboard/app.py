@@ -290,7 +290,6 @@ def create_app(store: Store, title: str, refresh_ms: int = 2000,
         import dash
         from dash import Input, Output, dcc, html
         import plotly.graph_objects as go
-        from plotly.subplots import make_subplots
     except ImportError as exc:
         raise AtriSangamError(
             "dashboard dependencies missing — install with"

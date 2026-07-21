@@ -28,7 +28,7 @@ roughtime = ["cryptography>=42"]
 serial = ["pyserial>=3.5"]
 gpio = ["gpiod>=2.1"]
 timescale = ["psycopg[binary]>=3.1"]
-dev = ["pytest>=7.4", "pytest-cov>=4.1"]
+dev = ["pytest>=7.4", "pytest-cov>=4.1", "ruff>=0.6"]
 
 [project.scripts]
 atri-sangam-demo = "atri_sangam.demo:main"
@@ -36,6 +36,20 @@ atri-sangam-run = "atri_sangam.runner.cli:main"
 atri-sangam-compare = "atri_sangam.compare:main"
 atri-sangam-dashboard = "atri_sangam.dashboard.app:serve_main"
 atri-sangam-export-demo = "atri_sangam.dashboard.export:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+# Default ruff rules (E, F) plus D101-D104 for missing docstrings on public
+# APIs. Test function names ARE the docstring per pytest convention, so tests
+# are excluded below. Matches dronePrjs so the portfolio has one standard.
+select = ["E", "F", "D101", "D102", "D103", "D104"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**/*.py" = ["D101", "D102", "D103", "D104"]
+"**/__init__.py" = ["D104"]  # package init docstrings are optional
 
 [project.urls]
 Homepage = "https://github.com/wegofwd2020-hub/atri-sangam"

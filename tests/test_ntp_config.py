@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from atri_sangam.config import MonitorConfig, SiteConfig, FALLBACK_DETECTOR
-from atri_sangam.models import CH_NTP_SPREAD, CH_NTP_TIME
+from atri_sangam.models import CH_NTP_SPREAD
 
 
 CONFIG = MonitorConfig(
