@@ -67,3 +67,75 @@ def test_median_is_the_middle_reference():
         "c": [_s("c", 1.0, 10.0)],
     })
     assert env.median == pytest.approx([1.0])
+
+
+from atri_sangam.dashboard.figures import (
+    Gap, alarm_marks, last_agreement, staleness_gap,
+)
+from atri_sangam.models import Alarm, ChannelStatus, ChannelStatusRecord
+
+
+def _status(status, last_ts):
+    return ChannelStatusRecord(
+        channel="gps_time_offset", status=status, last_value=0.0,
+        last_timestamp=last_ts, sample_count=1, alarm_count=0,
+        updated_timestamp=last_ts,
+    )
+
+
+class TestStalenessGap:
+    def test_a_stale_channel_gaps_from_its_last_sample_to_now(self):
+        gap = staleness_gap(_status(ChannelStatus.STALE, 100.0), now=160.0)
+        assert gap == Gap(start=100.0, end=160.0)
+
+    def test_a_healthy_channel_has_no_gap(self):
+        assert staleness_gap(_status(ChannelStatus.OK, 100.0), now=160.0) is None
+        assert staleness_gap(_status(ChannelStatus.ALARM, 100.0), now=160.0) is None
+
+    def test_a_stale_channel_with_no_samples_has_no_gap(self):
+        rec = ChannelStatusRecord(
+            channel="c", status=ChannelStatus.STALE, last_value=None,
+            last_timestamp=None, sample_count=0, alarm_count=0,
+            updated_timestamp=1.0,
+        )
+        assert staleness_gap(rec, now=10.0) is None
+
+
+class TestAlarmMarks:
+    def test_marks_are_grouped_by_detector(self):
+        alarms = [
+            Alarm("c", 1.0, "step", 5.0, 0.5, "jump"),
+            Alarm("c", 2.0, "cusum", 6.0, 0.5, "walk"),
+            Alarm("c", 3.0, "step", 7.0, 0.5, "jump"),
+        ]
+        marks = alarm_marks(alarms)
+        assert set(marks) == {"step", "cusum"}
+        assert marks["step"] == [(1.0, 5.0), (3.0, 7.0)]
+        assert marks["cusum"] == [(2.0, 6.0)]
+
+    def test_no_alarms_gives_no_marks(self):
+        assert alarm_marks([]) == {}
+
+
+class TestLastAgreement:
+    def _env(self):
+        return EnvelopeSeries(
+            timestamps=[1.0, 2.0, 3.0],
+            low=[-0.1, -0.1, -0.1],
+            high=[0.1, 0.1, 0.1],
+            median=[0.0, 0.0, 0.0],
+        )
+
+    def test_the_latest_instant_gps_sat_inside_the_band(self):
+        gps = [_s("gps_time_offset", 1.0, 0.0),    # inside
+               _s("gps_time_offset", 2.0, 0.05),   # inside
+               _s("gps_time_offset", 3.0, 9.0)]    # outside — departed
+        assert last_agreement(gps, self._env()) == pytest.approx(2.0)
+
+    def test_none_when_gps_never_agreed(self):
+        gps = [_s("gps_time_offset", 1.0, 9.0)]
+        assert last_agreement(gps, self._env()) is None
+
+    def test_none_without_an_envelope(self):
+        assert last_agreement([_s("gps_time_offset", 1.0, 0.0)],
+                              EnvelopeSeries([], [], [], [])) is None

@@ -13,7 +13,7 @@ import statistics
 from dataclasses import dataclass
 from typing import Mapping, Sequence
 
-from ..models import Sample
+from ..models import Alarm, ChannelStatusRecord, Sample
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,3 +75,73 @@ def consensus_envelope(
         high.append(max(live))
         median.append(statistics.median(live))
     return EnvelopeSeries(timestamps, low, high, median)
+
+
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """A span of time with no data — silence rendered as presence."""
+
+    start: float
+    end: float
+
+
+def staleness_gap(status: ChannelStatusRecord, now: float) -> Gap | None:
+    """The silent span for a channel that has gone stale.
+
+    Absence is the one thing a line chart cannot show by drawing a line, so a
+    stale channel gets its trailing gap shaded instead — the helicorder move.
+
+    Args:
+        status: A :class:`~atri_sangam.models.ChannelStatusRecord`.
+        now: Right-hand edge of the plotted window.
+
+    Returns:
+        The gap, or ``None`` when the channel is not stale or never reported.
+    """
+    if status.status.value != "stale" or status.last_timestamp is None:
+        return None
+    return Gap(start=status.last_timestamp, end=now)
+
+
+def alarm_marks(alarms: Sequence[Alarm]) -> dict[str, list[tuple[float, float]]]:
+    """Group alarm points by the detector that raised them.
+
+    All three detector layers are legible from data already persisted: each
+    alarm carries its detector, so step, CUSUM and staleness get distinct
+    marker shapes without persisting the CUSUM accumulator.
+
+    Returns:
+        Detector name -> list of ``(timestamp, value)``, in input order.
+    """
+    marks: dict[str, list[tuple[float, float]]] = {}
+    for alarm in alarms:
+        marks.setdefault(alarm.detector, []).append((alarm.timestamp, alarm.value))
+    return marks
+
+
+def last_agreement(
+    gps: Sequence[Sample], envelope: EnvelopeSeries
+) -> float | None:
+    """The most recent instant GPS sat inside the consensus band.
+
+    This is the hero number: how long since the assembly and the satellite
+    constellation last told the same story.
+
+    Returns:
+        That timestamp, or ``None`` if GPS never agreed (or there is no band).
+    """
+    if not envelope.timestamps or not gps:
+        return None
+    latest: float | None = None
+    cursor = 0
+    for sample in gps:
+        while (
+            cursor + 1 < len(envelope.timestamps)
+            and envelope.timestamps[cursor + 1] <= sample.timestamp
+        ):
+            cursor += 1
+        if envelope.timestamps[cursor] > sample.timestamp:
+            continue  # the band had not started yet
+        if envelope.low[cursor] <= sample.value <= envelope.high[cursor]:
+            latest = sample.timestamp
+    return latest
