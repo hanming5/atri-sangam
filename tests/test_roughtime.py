@@ -261,3 +261,37 @@ class TestDefaultVerify:
 
         # 31-byte key (wrong length) → must return False, not raise.
         assert ed25519_verify(b"\x00" * 31, b"\x00" * 64, b"hello") is False
+
+
+class TestTransportErrorIsDistinct:
+    def test_socket_failure_raises_transport_error(self):
+        from atri_sangam.exceptions import RoughtimeError, RoughtimeTransportError
+
+        class ExplodingSocket:
+            def settimeout(self, _t): pass
+            def sendto(self, _d, _a): raise OSError("network is unreachable")
+            def recvfrom(self, _n): raise AssertionError("never reached")
+            def close(self): pass
+
+        client = RoughtimeClient(
+            "rt.example", b"\x00" * 32, socket_factory=ExplodingSocket, verify=lambda *_: True
+        )
+        with pytest.raises(RoughtimeTransportError):
+            client.query()
+        # Subclassing keeps every existing `except RoughtimeError` caller working.
+        assert issubclass(RoughtimeTransportError, RoughtimeError)
+
+
+class TestConsensusErrorCarriesEvidence:
+    def test_defaults_to_no_samples(self):
+        from atri_sangam.exceptions import RoughtimeConsensusError
+
+        assert RoughtimeConsensusError("nope").samples == ()
+
+    def test_carries_samples_for_the_monitor(self):
+        from atri_sangam.exceptions import RoughtimeConsensusError
+        from atri_sangam.models import Sample
+
+        evidence = (Sample("roughtime_verify_failures", 100.0, 2.0),)
+        exc = RoughtimeConsensusError("nope", samples=evidence)
+        assert exc.samples == evidence

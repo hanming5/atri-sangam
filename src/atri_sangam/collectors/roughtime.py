@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
-from ..exceptions import CollectorTimeout, RoughtimeError
+from ..exceptions import CollectorTimeout, RoughtimeError, RoughtimeTransportError
 from ..models import CH_ROUGHTIME_TIME, Sample
 
 # 4-byte tag names (short names are null- or 0xff-padded, per the wire format).
@@ -260,7 +260,9 @@ class RoughtimeClient:
                 f"Roughtime server {self._server} timed out after {self._timeout}s"
             ) from exc
         except OSError as exc:
-            raise RoughtimeError(f"Roughtime query to {self._server} failed: {exc}") from exc
+            raise RoughtimeTransportError(
+                f"Roughtime query to {self._server} failed: {exc}"
+            ) from exc
         finally:
             try:
                 sock.close()  # type: ignore[attr-defined]

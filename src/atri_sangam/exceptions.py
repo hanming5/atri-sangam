@@ -10,6 +10,11 @@ these exceptions its requirements are allowed to raise.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - import cycle guard, types only
+    from .models import Sample
+
 
 class AtriSangamError(Exception):
     """Base class for all errors raised by atri-sangam."""
@@ -48,6 +53,29 @@ class NtpQueryError(CollectorError):
 
 class RoughtimeError(CollectorError):
     """A Roughtime response was malformed or failed cryptographic verification."""
+
+
+class RoughtimeTransportError(RoughtimeError):
+    """A Roughtime request could not be delivered or its reply not received.
+
+    A socket-level failure — DNS, unreachable network, closed port. Distinct
+    from its base class so consensus can tell an outage apart from a response
+    that failed cryptographic verification: the first is noise, the second is
+    evidence. Subclasses ``RoughtimeError`` so existing callers are unaffected.
+    """
+
+
+class RoughtimeConsensusError(CollectorError):
+    """Too few Roughtime servers responded or agreed to form a consensus offset.
+
+    Carries any integrity samples the failed round still produced — chiefly the
+    verification-failure count — so the monitor can persist evidence of *why*
+    the round failed instead of only logging it.
+    """
+
+    def __init__(self, message: str, samples: "tuple[Sample, ...]" = ()) -> None:
+        super().__init__(message)
+        self.samples = samples
 
 
 class WwvbDecodeError(CollectorError):
