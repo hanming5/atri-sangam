@@ -162,3 +162,31 @@ out-of-range `--roughtime-min-agreement`, and a missing `[roughtime]` extra
 - **GIVEN** no `--roughtime-server` argument
 - **WHEN** the monitor is built
 - **THEN** no Roughtime collector is wired and the Roughtime thread does not start
+
+### Requirement: The simulator source replays in real time for the daemon
+
+When the daemon runs against the simulator source, the source SHALL emit frames
+in real time — wall-clock elapsed tracking simulated elapsed — because the
+daemon stamps samples with the wall clock and an unpaced replay would make
+GPS-reported time race ahead of local time until every channel alarms. Pacing
+SHALL apply to silent frames as well, so a simulated outage costs real time and
+staleness fires for the reason the scenario exercises. Pacing SHALL be optional
+and default to off, so offline tests and the demo path stay fast.
+
+#### Scenario: A clean simulated run raises no anomaly alarms
+
+- **GIVEN** the daemon running against the simulator source on the clean scenario
+- **WHEN** the replay completes
+- **THEN** no `step` or `cusum` alarms are raised
+
+#### Scenario: A simulated outage costs real time
+
+- **GIVEN** a paced simulator source whose scenario contains a dropout
+- **WHEN** its frames are emitted
+- **THEN** the silent frames are paced like any other frame
+
+#### Scenario: Pacing is off by default
+
+- **GIVEN** a simulator source constructed without pacing
+- **WHEN** its frames are emitted
+- **THEN** it never sleeps

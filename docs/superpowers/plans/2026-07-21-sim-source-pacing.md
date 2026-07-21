@@ -285,10 +285,27 @@ print('max |gps_time_offset|:', c.execute(
 "
 ```
 
-Expected: **`alarms: 0`**, every channel `ok`, a non-zero sample count, and
-`max |gps_time_offset|` well under the 0.5 s step threshold — the offset should
-now hover near zero instead of growing linearly. Record the numbers in the
-commit message.
+Expected: **zero `step` and zero `cusum` alarms** — those are the false ones —
+and `max |gps_time_offset|` well under the 0.5 s step threshold, hovering near
+zero instead of growing linearly. The sample timestamp span should be ~60 s
+wall for 60 s simulated, which is the pacing itself.
+
+**Staleness alarms are expected and correct here**, so do not assert zero total
+alarms: the simulator source is finite, and `timeout 90` keeps the daemon
+running for ~30 s after the 60 s replay ends. Data genuinely stops, so each
+channel goes `stale` about `max_sample_age_s` later. Break the count down by
+detector rather than totalling it:
+
+```bash
+python3 -c "
+import sqlite3
+c = sqlite3.connect('file:/tmp/paced.db?mode=ro', uri=True)
+print(c.execute('SELECT detector, count(*) FROM alarms GROUP BY detector').fetchall())
+"
+```
+
+Expected: `[('staleness', 5)]` — no `step`, no `cusum`. Record the numbers in
+the commit message.
 
 - [ ] **Step 4: Add the spec requirement**
 

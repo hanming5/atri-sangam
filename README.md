@@ -126,6 +126,9 @@ Turn the library into a long-running monitor with `atri-sangam-run`:
 ```bash
 # Simulated source (no hardware) — smoke-test the daemon:
 atri-sangam-run --source sim --scenario time_walk --lat 51.4779 --lon -0.0015
+#   The simulated source runs in REAL TIME under the daemon, so --sim-duration 60
+#   takes 60 seconds and a clean scenario raises no anomaly alarms — which is what
+#   makes it a usable smoke test. Use `atri-sangam-demo` for a fast replay.
 
 # Real receiver via gpsd (recommended, stdlib-only):
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db /var/lib/atri-sangam/db.sqlite

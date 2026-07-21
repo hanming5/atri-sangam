@@ -44,6 +44,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alarmed forever.** Channel status reports `alarm` only while an alarm is
   recent, measured against the channel's newest sample. The cumulative alarm
   count is still published as context, but no longer determines status.
+- **`atri-sangam-run --source sim` no longer alarms on a clean scenario.** The
+  simulator source replayed as fast as it could while the daemon stamped
+  samples with the wall clock, so GPS-reported time raced ahead of local time
+  (~3× real) and the growing offset tripped step and CUSUM — 118 alarms over a
+  60-second clean run, from the command the README recommends for smoke-testing
+  an install. The daemon now replays in real time: the same run produces zero
+  step and zero CUSUM alarms, with the offset holding under 0.01 s against a
+  0.5 s threshold. A simulated outage also costs real time now, so staleness
+  fires for the reason the dropout scenario exercises rather than being skipped.
 - **The NMEA parser's untrusted input is now bounded and range-checked.**
   `_parse_latlon` rejects degrees outside the range implied by the hemisphere
   letter — a checksum-valid `9130.0000,N` previously parsed to 91.5° latitude
