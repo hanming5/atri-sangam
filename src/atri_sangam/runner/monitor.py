@@ -41,6 +41,9 @@ class Monitor:
             Sample. ``None`` disables WWVB polling.
         roughtime_collector: Optional collector whose ``collect()`` returns a
             Roughtime time-offset Sample. ``None`` disables Roughtime polling.
+        publisher: Optional :class:`~atri_sangam.runner.publisher.StatusPublisher`.
+            When given, channel status and applied thresholds are published to
+            the store on each staleness sweep. ``None`` disables publishing.
         config: Cadences and shutdown timeout.
         time_func: Clock for sample/staleness timestamps (injectable).
     """
@@ -56,6 +59,7 @@ class Monitor:
         wwvb_collector=None,
         roughtime_collector=None,
         cn0_collector=None,
+        publisher=None,
         config: RunnerConfig = RunnerConfig(),
         time_func: Callable[[], float] = time.time,
     ) -> None:
@@ -67,6 +71,7 @@ class Monitor:
         self._wwvb = wwvb_collector
         self._roughtime = roughtime_collector
         self._cn0 = cn0_collector
+        self._publisher = publisher
         self._config = config
         self._time = time_func
         self._lock = threading.Lock()
@@ -155,9 +160,16 @@ class Monitor:
                 self._engine.ingest(sample)
 
     def _staleness_step(self, now: float) -> None:
-        """Sweep for silent channels."""
+        """Sweep for silent channels, then publish state for viewers.
+
+        Publishing rides this sweep because it already runs on a cadence and
+        already holds the lock that guards every engine and store touch. A
+        transition therefore reaches the dashboard within one staleness period.
+        """
         with self._lock:
             self._engine.check_staleness(now)
+            if self._publisher is not None:
+                self._publisher.publish(self._engine.status())
 
     def _wwvb_step(self) -> None:
         """Read one WWVB frame and ingest it; swallow transient collector errors.

@@ -1100,20 +1100,32 @@ Expected: all tests pass — 294 pre-existing plus the new ones.
 The publisher is unit-tested and the staleness hook is unit-tested, but nothing
 asserts the CLI actually wires them together. Verify against a real database:
 
+`cli.py` has **no** `if __name__ == "__main__"` guard (unlike `demo.py` and
+`dashboard/app.py`), so `python3 -m atri_sangam.runner.cli` imports the module
+and silently does nothing — it leaves no database and exits 0. Invoke `main()`
+directly, or use the installed `atri-sangam-run` console script:
+
 ```bash
-cd /tmp && rm -f smoke.db
-PYTHONPATH=<repo>/src timeout 20 python3 -m atri_sangam.runner.cli \
-  --source sim --scenario time_walk --sim-duration 60 \
-  --lat 12.9 --lon 79.9 --db smoke.db
-sqlite3 smoke.db "SELECT channel, step_threshold, step_target FROM channel_thresholds ORDER BY channel;"
-sqlite3 smoke.db "SELECT channel, status FROM channel_status ORDER BY channel;"
+cd /tmp && rm -f smoke.db*
+PYTHONPATH=<repo>/src timeout 30 python3 -c \
+  "import sys; from atri_sangam.runner.cli import main; sys.exit(main())" \
+  --source sim --scenario time_walk --sim-duration 120 \
+  --staleness-check-s 1.0 --lat 12.9 --lon 79.9 --db smoke.db > run.log 2>&1
+# exit=124 is expected: run_forever() blocks until the timeout kills it.
+python3 -c "
+import sqlite3
+c = sqlite3.connect('file:/tmp/smoke.db?mode=ro', uri=True)
+for r in c.execute('SELECT channel, step_threshold, step_target FROM channel_thresholds ORDER BY channel'): print(r)
+for r in c.execute('SELECT channel, status, alarm_count FROM channel_status ORDER BY channel'): print(r)
+"
 ```
 
-Expected: `channel_thresholds` holds a row for every configured channel with its
-own threshold and target (`gps_cn0_spread` must show target `6.0`, not `0.0`);
-`channel_status` holds one row per channel the run touched, at least one of them
-`alarm` for the `time_walk` scenario. If `sqlite3` is unavailable, read the
-tables with `python3 -c "import sqlite3;..."` instead.
+Expected: `channel_thresholds` holds a row per channel with its own threshold and
+target — **`gps_cn0_spread` must show target `6.0`, not `0.0`**. `channel_status`
+holds a row only for channels that actually produced data (fewer rows than
+thresholds — that is the change-gating working, not a bug), with at least one
+`alarm` under `time_walk`. Reading via `mode=ro` while the daemon still holds the
+file also exercises the WAL concurrency the dashboard depends on.
 
 - [ ] **Step 9: Commit**
 

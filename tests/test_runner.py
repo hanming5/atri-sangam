@@ -25,7 +25,8 @@ SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0, altitude_m=10.
 START = datetime(2026, 7, 18, 12, 0, tzinfo=timezone.utc)
 
 
-def build(engine=None, *, ntp_collector=None, roughtime_collector=None, time_func=None):
+def build(engine=None, *, ntp_collector=None, roughtime_collector=None,
+          publisher=None, time_func=None):
     engine = engine or DiscrepancyEngine(MonitorConfig(site=SITE))
     mon = Monitor(
         engine=engine,
@@ -34,6 +35,7 @@ def build(engine=None, *, ntp_collector=None, roughtime_collector=None, time_fun
         holdover=HoldoverModel(window=50),
         ntp_collector=ntp_collector,
         roughtime_collector=roughtime_collector,
+        publisher=publisher,
         config=RunnerConfig(ntp_poll_s=0.01, roughtime_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
         time_func=time_func or (lambda: 1000.0),
     )
@@ -522,3 +524,66 @@ class TestRoughtimeIngestion:
 
         assert store.channels() == [CH_ROUGHTIME_VERIFY_FAIL]
         assert store.samples(CH_ROUGHTIME_VERIFY_FAIL)[0].value == 3.0
+
+
+class TestStatePublishing:
+    """The staleness sweep is where engine state reaches the store for viewers."""
+
+    def test_staleness_step_publishes_status_and_thresholds(self):
+        from atri_sangam.runner.publisher import StatusPublisher
+
+        store = SqliteStore(":memory:")
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE), store=store)
+        engine.ingest(Sample(CH_GPS_TIME, 10.0, 0.0))
+        publisher = StatusPublisher(
+            store, MonitorConfig(site=SITE), time_func=lambda: 11.0
+        )
+        _engine, mon = build(engine, publisher=publisher)
+
+        mon._staleness_step(11.0)
+
+        assert [s.channel for s in store.channel_statuses()] == [CH_GPS_TIME]
+        assert [t.channel for t in store.channel_thresholds()] == [CH_GPS_TIME]
+
+    def test_publishing_is_optional(self):
+        # A Monitor built without a publisher must behave exactly as before.
+        _engine, mon = build()
+        mon._staleness_step(11.0)  # must not raise
+
+    def test_cli_publishes_configured_thresholds_at_startup(self):
+        """Bands for configured channels must exist before the first sample."""
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        args = build_args([
+            "--source", "sim", "--scenario", "clean", "--sim-duration", "1",
+            "--lat", "51.5", "--lon", "0.0", "--db", ":memory:",
+        ])
+        _mon, store = build_monitor(args)
+
+        published = {t.channel: t for t in store.channel_thresholds()}
+        expected = MonitorConfig(site=SITE).detectors
+        assert set(published) == set(expected)
+        for channel, detector in expected.items():
+            assert published[channel].step_threshold == detector.step.threshold
+            assert published[channel].step_target == detector.step.target
+        store.close()
+
+    def test_cn0_channels_are_published_on_first_appearance_with_their_target(self):
+        """C/N0 channels are resolved by the *_cn0_spread suffix rule, not by a
+        `detectors` entry, so they cannot be known at startup — which
+        constellations exist is only discoverable from data. Their target is
+        6.0, so a band drawn around 0 would be wrong by 6 dB-Hz.
+        """
+        from atri_sangam.runner.publisher import StatusPublisher
+
+        config = MonitorConfig(site=SITE)
+        assert "gps_cn0_spread" not in config.detectors  # pins the suffix rule
+
+        store = SqliteStore(":memory:")
+        StatusPublisher(store, config).publish_thresholds(["gps_cn0_spread"])
+
+        published = store.channel_thresholds()[0]
+        expected = config.detector_for("gps_cn0_spread")
+        assert published.step_target == expected.step.target
+        assert published.step_target != 0.0
+        assert published.step_threshold == expected.step.threshold
