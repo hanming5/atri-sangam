@@ -50,3 +50,37 @@ def test_terms_cover_the_acronyms_the_pages_use():
     for expected in ("GNSS", "PNT", "C/N₀", "CUSUM", "NMEA 0183", "Roughtime",
                      "WWVB", "Marzullo"):
         assert expected in keys, f"{expected} missing from TERMS"
+
+
+class TestCompleteness:
+    """A channel the demo renders must never ship undocumented."""
+
+    def test_every_demo_channel_is_documented(self):
+        pytest.importorskip("plotly", reason="needs the [dashboard] extra")
+        from atri_sangam.dashboard.export import SCENARIOS, build_demo_store
+
+        undocumented = []
+        for scenario in SCENARIOS:
+            store, _meta = build_demo_store(scenario)
+            try:
+                for record in store.channel_statuses():
+                    try:
+                        doc_for(record.channel)
+                    except KeyError:
+                        undocumented.append(f"{scenario}:{record.channel}")
+            finally:
+                store.close()
+        assert not undocumented, f"undocumented channels: {undocumented}"
+
+    def test_every_configured_channel_is_documented(self):
+        """Not just what the demo happens to emit — everything a site can run."""
+        from atri_sangam.config import MonitorConfig, SiteConfig
+
+        site = SiteConfig(name="t", latitude_deg=0.0, longitude_deg=0.0)
+        missing = []
+        for channel in MonitorConfig(site=site).detectors:
+            try:
+                doc_for(channel)
+            except KeyError:
+                missing.append(channel)
+        assert not missing, f"configured but undocumented: {missing}"
