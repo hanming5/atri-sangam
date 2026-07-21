@@ -35,6 +35,7 @@ atri-sangam-demo = "atri_sangam.demo:main"
 atri-sangam-run = "atri_sangam.runner.cli:main"
 atri-sangam-compare = "atri_sangam.compare:main"
 atri-sangam-dashboard = "atri_sangam.dashboard.app:serve_main"
+atri-sangam-export-demo = "atri_sangam.dashboard.export:main"
 
 [project.urls]
 Homepage = "https://github.com/wegofwd2020-hub/atri-sangam"

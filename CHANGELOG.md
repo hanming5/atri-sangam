@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plotted (default 900 s).
 - `StoreSchemaError`, raised when a viewer opens a database written before
   channel-state publishing, naming the remedy instead of degrading silently.
+- **A static export of the dashboard for the public demo.**
+  `atri-sangam-export-demo` renders one page per scenario against a shared,
+  self-hosted `plotly.min.js`, with no server and no network at build time. The
+  demo replay now includes honest NTP and Roughtime references, so the
+  consensus band has something to bound. Every page states that it is a
+  recorded replay of simulated data.
 - **The dashboard draws agreement, not just values.** GPS is plotted against a
   consensus band spanning the independent time references, with their median —
   a hairline at a healthy site, fanning open under a spoof. Below it, one strip

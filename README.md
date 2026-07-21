@@ -238,6 +238,17 @@ A channel's pill returns to green once it has been quiet for `alarm_clear_s` —
 site's current state rather than accumulating history. The event log and the
 cumulative alarm count keep that history.
 
+### The public demo
+
+`atri-sangam-export-demo --out <dir>` renders the dashboard to standalone HTML —
+one page per simulator scenario, sharing a single self-hosted `plotly.min.js`,
+with no server. Hover, zoom and the shared crosshair all work from the static
+files; only live polling is absent, which a finished replay never needed.
+
+The demo replay adds honest NTP and Roughtime references so the consensus band
+has something to bound: a hairline on a clean run, fanning open under a spoof.
+Every page states that it is a recorded replay of simulated data.
+
 ## Deploying at your own site
 
 1. **Survey your antenna.** Average a day of fixes from a healthy receiver
