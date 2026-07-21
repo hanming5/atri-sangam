@@ -340,7 +340,15 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
                 f"unknown scenario {args.scenario!r}; choose one of {sorted(_SCENARIOS)}"
             )
         sim = NmeaSimulator(site, datetime.now(timezone.utc), seed=0)
-        source = SimulatorSource(sim, duration_s=args.sim_duration, scenario=_SCENARIOS[args.scenario]())
+        # Paced: the daemon stamps samples with the wall clock, so an unpaced
+        # replay would make GPS time race ahead of local time and alarm on a
+        # clean scenario. `atri-sangam-demo` is the fast, unpaced path.
+        source = SimulatorSource(
+            sim,
+            duration_s=args.sim_duration,
+            scenario=_SCENARIOS[args.scenario](),
+            paced=True,
+        )
     elif args.source == "gpsd":
         source = GpsdSource(host=args.gpsd_host, port=args.gpsd_port)
     else:  # serial
