@@ -158,3 +158,88 @@ class TestExportDemo:
             "until the final sample"
         )
         store.close()
+
+
+class TestIndexPage:
+    def test_it_carries_the_terms_table(self, tmp_path):
+        from atri_sangam.dashboard.docs_registry import TERMS
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        for term, _expansion, _meaning in TERMS:
+            assert term in page, f"{term} missing from the index"
+
+    def test_it_links_every_scenario(self, tmp_path):
+        from atri_sangam.dashboard.export import SCENARIOS, export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        for scenario in SCENARIOS:
+            assert f'{scenario.replace("_", "-")}.html' in page
+
+    def test_the_replay_banner_comes_before_the_content(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        assert page.index("recorded replay") < page.index("<h1")
+
+
+class TestScenarioPanels:
+    def test_each_channel_gets_a_panel(self, tmp_path):
+        from atri_sangam.dashboard.export import build_demo_store, export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        store, _meta = build_demo_store("clean")
+        try:
+            for record in store.channel_statuses():
+                assert record.channel in page
+        finally:
+            store.close()
+        assert page.count('class="panel"') >= 6
+
+    def test_panels_carry_all_four_fields(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        for label in ("Variable", "Source", "Description", "Formula"):
+            assert f"<dt>{label}</dt>" in page
+
+    def test_formulas_appear_as_literal_text(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert "gps_utc − local_unix_time" in page
+        assert "pstdev(per-satellite C/N₀)" in page
+
+    def test_the_detector_rules_are_explained_once(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert "max(S⁺, S⁻) &gt; h" in page or "max(S⁺, S⁻) > h" in page
+        assert "max_sample_age_s" in page
+
+    def test_the_opening_paragraph_is_present(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "time-walk.html").read_text(encoding="utf-8")
+        assert 'class="lede"' in page
+
+    def test_angle_brackets_in_docs_survive_as_text(self, tmp_path):
+        """<constellation> is placeholder text, not an HTML tag.
+
+        Unescaped, the browser parses it as an unknown element and drops it,
+        leaving a panel that reads '_cn0_spread' with the placeholder gone.
+        """
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert "&lt;constellation&gt;_cn0_spread" in page
+        assert "<constellation>" not in page

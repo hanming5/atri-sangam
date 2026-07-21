@@ -10,15 +10,18 @@ Spec: ``docs/superpowers/specs/2026-07-21-public-demo-export-design.md``.
 
 from __future__ import annotations
 
+import html as _html
 import random
 from dataclasses import dataclass
 
 from ..compare import _honest_ntp
 from ..config import MonitorConfig
 from ..demo import DEMO_SITE, run_scenario
-from ..models import CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
+from ..models import CH_GPS_TIME, CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
 from ..runner.publisher import StatusPublisher
+from .app import _STATUS_ROLE
 from ..storage.store import SqliteStore
+from .docs_registry import DETECTOR_DOCS, TERMS, doc_for
 
 SCENARIOS = ("clean", "time_walk", "position_jump", "dropout")
 
@@ -98,14 +101,158 @@ _BANNER = (
 _ABOUT = "https://mambakkam.net/work/atri-sangam"
 
 
-def _page_html(scenario: str, view, store: SqliteStore, meta: DemoMeta, pal) -> str:
-    """One standalone page: banner, hero, pills, figure, caption, nav."""
-    from .figures import worst_status
+
+def _stylesheet(pal, branded: bool = False) -> str:
+    """CSS shared by every demo page.
+
+    Borrows the site's own measure and type scale from ``/mentible`` — a 64rem
+    wrap, clamped headings — so the demo sits in the same visual family. The
+    gradient accent is gated behind ``branded`` and used only on the index: the
+    dashboard design rejects decoration that competes with the charts, and the
+    scenario pages are where the charts live.
+
+    Args:
+        pal: A :class:`~atri_sangam.dashboard.palette.Palette`.
+        branded: Include the front-door treatment.
+
+    Returns:
+        The contents of a ``<style>`` element.
+    """
+    base = f"""
+ *,*::before,*::after{{box-sizing:border-box}}
+ body{{background:{pal.page};color:{pal.ink};margin:0;
+       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+       line-height:1.6;-webkit-font-smoothing:antialiased}}
+ .wrap{{max-width:64rem;margin:0 auto;padding:0 1.25rem}}
+ a{{color:{pal.series[0]};text-decoration:none}}
+ a:hover{{text-decoration:underline}}
+ h1{{font-size:clamp(2rem,5vw,3rem);line-height:1.1;letter-spacing:-0.02em;
+     font-weight:700;margin:0 0 .3rem}}
+ h2{{font-size:clamp(1.3rem,2.6vw,1.7rem);letter-spacing:-0.01em;
+     font-weight:600;margin:2.5rem 0 .6rem}}
+ h3{{font-size:1rem;font-weight:600;margin:1.8rem 0 .4rem}}
+ p{{margin:.6rem 0}}
+ .lede{{font-size:1.05rem;color:{pal.muted};max-width:46rem}}
+ .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
+          padding:.7rem 1rem;margin:0 0 1.5rem;color:{pal.muted};
+          font-size:.92rem;border-radius:0 .4rem .4rem 0}}
+ nav.scenarios{{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0 1.5rem}}
+ nav.scenarios a{{background:{pal.surface};padding:.4rem .8rem;
+                  border-radius:.4rem;font-size:.9rem}}
+ nav.scenarios a.here{{background:{pal.series[0]};color:#fff}}
+ .hero-status{{font-size:2.4rem;font-weight:700;line-height:1.1}}
+ .sub{{color:{pal.muted}}}
+ .pills{{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0}}
+ .pill{{padding:.3rem .7rem;border-radius:.5rem;font-weight:600;
+        font-size:.82rem;color:#0b0b0b}}
+ .ok{{background:{pal.status['good']};color:#fff}}
+ .alarm{{background:{pal.status['critical']};color:#fff}}
+ .stale{{background:{pal.status['warning']}}}
+ table{{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.93rem}}
+ th,td{{text-align:left;padding:.55rem .7rem;
+        border-bottom:1px solid {pal.grid};vertical-align:top}}
+ th{{color:{pal.muted};font-weight:600;font-size:.82rem;
+     text-transform:uppercase;letter-spacing:.04em}}
+ code,.mono{{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:.88em}}
+ .panel{{background:{pal.surface};border:1px solid {pal.grid};
+         border-radius:.5rem;padding:.9rem 1.1rem;margin:.2rem 0 2rem}}
+ .panel dl{{display:grid;grid-template-columns:7.5rem 1fr;gap:.45rem .9rem;
+            margin:0}}
+ .panel dt{{color:{pal.muted};font-size:.78rem;text-transform:uppercase;
+            letter-spacing:.04em;font-weight:600;padding-top:.15rem}}
+ .panel dd{{margin:0}}
+ .panel .formula{{font-family:ui-monospace,"SF Mono",Menlo,monospace;
+                  font-size:.85rem;color:{pal.series[2]};word-break:break-word}}
+ footer{{margin:3rem 0 2rem;padding-top:1.2rem;
+         border-top:1px solid {pal.grid};color:{pal.muted};font-size:.9rem}}
+ @media (max-width:36rem){{.panel dl{{grid-template-columns:1fr;gap:.15rem}}
+   .panel dt{{margin-top:.5rem}}}}
+"""
+    if not branded:
+        return base
+    return base + f"""
+ .front{{padding:3.5rem 0 1rem}}
+ .eyebrow{{text-transform:uppercase;letter-spacing:.14em;font-size:.78rem;
+           color:{pal.muted};margin:0 0 .5rem}}
+ .grad{{background:linear-gradient(100deg,{pal.series[0]},{pal.series[2]} 55%,
+        {pal.status['warning']});-webkit-background-clip:text;
+        background-clip:text;color:transparent}}
+ .cards{{display:grid;gap:.9rem;grid-template-columns:repeat(auto-fit,
+         minmax(15rem,1fr));margin:1.5rem 0}}
+ .card{{background:{pal.surface};border:1px solid {pal.grid};
+        border-radius:.6rem;padding:1.1rem;display:block}}
+ .card:hover{{border-color:{pal.series[0]};text-decoration:none}}
+ .card h3{{margin:0 0 .35rem;font-size:1.02rem;color:{pal.ink}}}
+ .card p{{margin:0;color:{pal.muted};font-size:.9rem}}
+"""
+
+
+_INTROS = {
+    "clean": "This is what a healthy fixed site looks like. Every reference "
+             "agrees, so the consensus band stays a hairline and GPS sits "
+             "inside it. Nothing here alarms — which is the point: a monitor "
+             "that cries wolf on a good day is worse than none.",
+    "time_walk": "A slow time spoof. GPS is dragged away a few milliseconds "
+                 "per second — gently enough that no single reading looks "
+                 "wrong. Watch the gap open between the GPS trace and the "
+                 "consensus band, and note which detector catches it: the "
+                 "step threshold never trips, but CUSUM accumulates the "
+                 "drift until it does.",
+    "position_jump": "A crude spoof. The reported position leaps away from "
+                     "the surveyed antenna, which cannot physically move. The "
+                     "step detector fires on the first bad fix, and the time "
+                     "channels stay clean — telling you the attack is on "
+                     "position, not on the clock.",
+    "dropout": "An outage. The receiver goes silent, and silence is the one "
+               "thing a line chart cannot show by drawing a line — so the gap "
+               "is shaded instead. Jamming looks exactly like this, which is "
+               "why absence is treated as an anomaly in its own right rather "
+               "than as missing data.",
+}
+
+
+def _panel_html(channel: str) -> str:
+    """The variable / source / description / formula block for one chart.
+
+    Every field is HTML-escaped. The C/N0 entry's variable is literally
+    ``<constellation>_cn0_spread``; unescaped, a browser parses that as an
+    unknown element and silently drops it, leaving a panel that reads
+    ``_cn0_spread`` with the placeholder gone.
+    """
+    doc = doc_for(channel)
+    return (
+        '<div class="panel"><dl>'
+        f"<dt>Variable</dt><dd><code>{_html.escape(doc.variable)}</code></dd>"
+        f"<dt>Source</dt><dd>{_html.escape(doc.source)}</dd>"
+        f"<dt>Description</dt><dd>{_html.escape(doc.description)}</dd>"
+        f'<dt>Formula</dt><dd class="formula">{_html.escape(doc.formula)}</dd>'
+        "</dl></div>"
+    )
+
+
+def _detectors_html() -> str:
+    """The three detector rules, stated once per page."""
+    rows = "".join(
+        f"<tr><td><strong>{name}</strong></td>"
+        f'<td class="mono">{_html.escape(rule)}</td>'
+        f'<td class="mono">{_html.escape(src)}</td></tr>'
+        for name, rule, src in DETECTOR_DOCS
+    )
+    return (
+        "<h2>How every channel is judged</h2>"
+        '<p class="lede">The same three detectors run on every channel above. '
+        "Thresholds are per channel and are the ones the daemon actually "
+        "applied — the dotted bands on each chart are drawn from them.</p>"
+        "<table><thead><tr><th>Detector</th><th>Rule</th><th>Source</th></tr>"
+        f"</thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _page_html(scenario: str, view, meta: DemoMeta, pal) -> str:
+    """One standalone page: banner, intro, hero, pills, figure, panels, nav."""
+    from .figures import last_agreement, worst_status
 
     statuses = view.statuses
-    agreed_at = None
-    from .figures import last_agreement
-
     agreed_at = last_agreement(view.gps, view.envelope, view.tolerance)
     worst = worst_status(statuses)
     agreement = (
@@ -117,41 +264,56 @@ def _page_html(scenario: str, view, store: SqliteStore, meta: DemoMeta, pal) -> 
         f"{s.status.value.upper()}</span>"
         for s in statuses
     )
-    nav = " · ".join(f'<a href="{slug}.html">{label}</a>' for _s, slug, label in _NAV)
+    nav = "".join(
+        f'<a class="{"here" if name == scenario else ""}" href="{slug}.html">'
+        f"{label}</a>"
+        for name, slug, label in _NAV
+    )
+    ordered = [CH_GPS_TIME] + [
+        s.channel for s in statuses if s.channel != CH_GPS_TIME
+    ]
+    panels = "".join(
+        f"<h3><code>{channel}</code></h3>{_panel_html(channel)}"
+        for channel in ordered
+    )
     body = view.figure.to_html(
         include_plotlyjs="directory", full_html=False,
         config={"displaylogo": False}, div_id=f"chart-{scenario}",
     )
+    title = scenario.replace("_", " ")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atri Sangam — {scenario.replace('_', ' ')} — demo</title>
-<style>
- body{{background:{pal.page};color:{pal.ink};font-family:system-ui,sans-serif;
-       margin:0;padding:1.5rem;max-width:1200px}}
- a{{color:{pal.series[0]}}}
- .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
-          padding:.6rem .9rem;margin-bottom:1rem;color:{pal.muted}}}
- .hero{{font-size:2.2rem;font-weight:700;margin:.4rem 0}}
- .sub{{color:{pal.muted}}}
- .pill{{display:inline-block;padding:.3rem .7rem;border-radius:.5rem;
-        margin:.2rem .3rem .2rem 0;font-weight:600;font-size:.85rem;color:#0b0b0b}}
- .ok{{background:{pal.status['good']};color:#fff}}
- .alarm{{background:{pal.status['critical']};color:#fff}}
- .stale{{background:{pal.status['warning']}}}
- nav{{margin:1rem 0}}
-</style></head><body>
-<p class="banner">{_BANNER}</p>
-<h1>Atri Sangam — {scenario.replace('_', ' ')}</h1>
-<nav>{nav} · <a href="{_ABOUT}">About Atri Sangam</a></nav>
-<div class="hero">{worst.upper()}</div>
-<p class="sub">{agreement}</p>
-<div>{pills}</div>
-<p class="sub">{_CAPTIONS[scenario]}</p>
-{body}
+<title>Atri Sangam — {title} — demo</title>
+<style>{_stylesheet(pal)}</style>
+</head><body>
+<div class="wrap">
+  <p class="banner">{_BANNER}</p>
+  <nav class="scenarios">{nav}<a href="index.html">Index</a></nav>
+  <h1>{title}</h1>
+  <p class="lede">{_INTROS[scenario]}</p>
+
+  <div class="hero-status" style="color:{pal.status[_STATUS_ROLE[worst]]}">
+    {worst.upper()}</div>
+  <p class="sub">{agreement}</p>
+  <div class="pills">{pills}</div>
+
+  {body}
+
+  <h2>What each chart shows</h2>
+  <p class="lede">Every formula below is the one the code runs, with its
+     source location. Thresholds are not repeated here — they come from the
+     daemon's own published settings.</p>
+  {panels}
+
+  {_detectors_html()}
+
+  <footer><a href="{_ABOUT}">About Atri Sangam</a> ·
+    <a href="index.html">All four replays</a> · source code is private
+  </footer>
+</div>
 </body></html>
 """
-
 
 
 def _copy_plotly_runtime(out) -> None:
@@ -207,32 +369,55 @@ def export_demo(out_dir) -> list:
         try:
             view = build_view(store, window_s=float("inf"), now=meta.now)
             page = out / f"{scenario.replace('_', '-')}.html"
-            page.write_text(_page_html(scenario, view, store, meta, pal),
+            page.write_text(_page_html(scenario, view, meta, pal),
                             encoding="utf-8")
             written.append(page)
         finally:
             store.close()
 
-    links = "".join(
-        f'<li><a href="{slug}.html">{label}</a> — {_CAPTIONS[s]}</li>'
+    terms_rows = "".join(
+        f"<tr><td><strong>{_html.escape(term)}</strong></td>"
+        f"<td>{_html.escape(expansion)}</td>"
+        f"<td>{_html.escape(meaning)}</td></tr>"
+        for term, expansion, meaning in TERMS
+    )
+    cards = "".join(
+        f'<a class="card" href="{slug}.html"><h3>{label}</h3>'
+        f"<p>{_CAPTIONS[s]}</p></a>"
         for s, slug, label in _NAV
     )
     index = out / "index.html"
     index.write_text(f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atri Sangam — demo</title>
-<style>body{{background:{pal.page};color:{pal.ink};
- font-family:system-ui,sans-serif;margin:0;padding:1.5rem;max-width:900px}}
- a{{color:{pal.series[0]}}} li{{margin:.6rem 0}}
- .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
-  padding:.6rem .9rem;margin-bottom:1rem;color:{pal.muted}}}</style>
+<title>Atri Sangam — GPS/PNT integrity monitor — demo</title>
+<style>{_stylesheet(pal, branded=True)}</style>
 </head><body>
-<p class="banner">{_BANNER}</p>
-<h1>Atri Sangam — GPS/PNT integrity monitor</h1>
-<p>Four replays: a healthy site, and the three shapes an attack takes.</p>
-<ul>{links}</ul>
-<p><a href="{_ABOUT}">About Atri Sangam</a></p>
+<div class="wrap front">
+  <p class="banner">{_BANNER}</p>
+  <p class="eyebrow">Fixed-site GNSS integrity monitoring</p>
+  <h1>Atri Sangam — <span class="grad">the assembly that notices
+      when the sky goes dark</span></h1>
+  <p class="lede">A GPS receiver cannot audit itself. This monitor cross-checks
+     it against references that do not come from the sky — network time,
+     cryptographically signed time, radio time, the drift of the local clock —
+     and watches for the moment they stop agreeing.</p>
+
+  <h2>Four replays</h2>
+  <p class="lede">A healthy site, and the three shapes an attack takes.</p>
+  <div class="cards">{cards}</div>
+
+  <h2>Terms used on these pages</h2>
+  <table>
+    <thead><tr><th>Term</th><th>Stands for</th><th>What it means here</th></tr>
+    </thead>
+    <tbody>{terms_rows}</tbody>
+  </table>
+
+  <footer>
+    <a href="{_ABOUT}">About Atri Sangam</a> · source code is private
+  </footer>
+</div>
 </body></html>
 """, encoding="utf-8")
     written.append(index)
