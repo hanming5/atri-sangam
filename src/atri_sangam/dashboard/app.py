@@ -33,7 +33,6 @@ from .figures import (
 )
 from .palette import palette_for
 
-_STATUS_COLORS = {"ok": "#2e7d32", "alarm": "#c62828", "stale": "#f9a825"}
 
 
 
@@ -74,10 +73,10 @@ def _status_pills(statuses, pal, html):
     return pills
 
 
-def _hero(statuses, gps, envelope, now, pal, html):
+def _hero(statuses, gps, envelope, now, pal, html, tolerance=0.0):
     """The headline: worst status, and how long since GPS agreed with the assembly."""
     worst = worst_status(statuses)
-    agreed_at = last_agreement(gps, envelope)
+    agreed_at = last_agreement(gps, envelope, tolerance)
     if agreed_at is None:
         agreement = "no agreement in this window"
     else:
@@ -101,7 +100,7 @@ def _hero(statuses, gps, envelope, now, pal, html):
 
 
 def create_app(store: Store, title: str, refresh_ms: int = 2000,
-               window_s: float = 900.0):
+               window_s: float = 900.0, mode: str = "dark"):
     """Build the Dash application bound to a store.
 
     Reads the daemon's published channel status and applied thresholds, so the
@@ -124,19 +123,25 @@ def create_app(store: Store, title: str, refresh_ms: int = 2000,
         import dash
         from dash import Input, Output, dcc, html
         import plotly.graph_objects as go
+        from plotly.subplots import make_subplots
     except ImportError as exc:
         raise AtriSangamError(
             "dashboard dependencies missing — install with"
             " `pip install atri-sangam[dashboard]`"
         ) from exc
 
+    pal = palette_for(mode)
     app = dash.Dash(__name__, title=f"Atri Sangam — {title}")
     app.layout = html.Div(
-        style={"fontFamily": "system-ui, sans-serif", "margin": "1.5rem"},
+        style={"fontFamily": "system-ui, sans-serif", "margin": "1.5rem",
+               "background": pal.page, "color": pal.ink, "minHeight": "100vh"},
         children=[
             html.H2(f"PNT integrity — {title}"),
-            html.Div(id="health-matrix", style={"display": "flex", "gap": "0.75rem"}),
-            html.Div(id="residual-strips"),
+            html.Div(id="hero"),
+            html.Div(id="health-matrix",
+                     style={"display": "flex", "gap": "0.75rem",
+                            "flexWrap": "wrap", "margin": "1rem 0"}),
+            dcc.Graph(id="chart"),
             html.H3("Event log"),
             html.Div(id="event-log", style={"fontFamily": "monospace"}),
             dcc.Interval(id="tick", interval=refresh_ms),
@@ -144,8 +149,9 @@ def create_app(store: Store, title: str, refresh_ms: int = 2000,
     )
 
     @app.callback(
+        Output("hero", "children"),
         Output("health-matrix", "children"),
-        Output("residual-strips", "children"),
+        Output("chart", "figure"),
         Output("event-log", "children"),
         Input("tick", "n_intervals"),
     )
@@ -153,68 +159,131 @@ def create_app(store: Store, title: str, refresh_ms: int = 2000,
         try:
             statuses = store.channel_statuses()
             bands = {t.channel: t for t in store.channel_thresholds()}
-            since = time.time() - window_s
+            now = time.time()
+            since = now - window_s
             alarms = store.alarms(since=since)
+            series = {s.channel: store.samples(s.channel, since=since)
+                      for s in statuses}
         except AtriSangamError as exc:
-            err = html.Div(f"store error: {exc}", style={"color": "#c62828"})
-            return [err], [], []
+            err = html.Div(f"store error: {exc}",
+                           style={"color": pal.status["critical"]})
+            return err, [], go.Figure(), []
 
-        pills = []
-        strips = []
-        for record in statuses:
-            channel = record.channel
-            status = record.status.value
-            pills.append(
-                html.Div(
-                    f"{channel}: {status.upper()}",
-                    style={
-                        "background": _STATUS_COLORS[status],
-                        "color": "white",
-                        "padding": "0.4rem 0.8rem",
-                        "borderRadius": "0.5rem",
-                    },
-                )
-            )
-            samples = store.samples(channel, since=since)
-            fig = go.Figure()
+        envelope = consensus_envelope(
+            {ch: series.get(ch, []) for ch in INDEPENDENT_TIME_CHANNELS}
+        )
+        gps = series.get(CH_GPS_TIME, [])
+        # Agreement is judged by the daemon's own definition of "close enough":
+        # the GPS channel's published step threshold. Without it a single-
+        # reference site has a zero-width band and could never agree.
+        gps_band = bands.get(CH_GPS_TIME)
+        gps_tolerance = gps_band.step_threshold if gps_band else 0.0
+        strip_channels = [s.channel for s in statuses if s.channel != CH_GPS_TIME]
+
+        fig = make_subplots(
+            rows=1 + len(strip_channels), cols=1, shared_xaxes=True,
+            vertical_spacing=0.03,
+            subplot_titles=["GPS vs the assembly", *strip_channels],
+        )
+
+        # Row 1 — the sangam plot: exactly three marks.
+        if envelope.timestamps:
             fig.add_scatter(
-                x=[s.timestamp for s in samples],
-                y=[s.value for s in samples],
-                mode="lines",
-                name=channel,
+                x=envelope.timestamps, y=envelope.high, mode="lines",
+                line={"width": 0}, hoverinfo="skip", showlegend=False,
+                row=1, col=1,
+            )
+            fig.add_scatter(
+                x=envelope.timestamps, y=envelope.low, mode="lines",
+                line={"width": 0}, fill="tonexty", fillcolor=pal.band_fill,
+                name="consensus range", row=1, col=1,
+            )
+            fig.add_scatter(
+                x=envelope.timestamps, y=envelope.median, mode="lines",
+                line={"color": pal.series[2], "width": 2},
+                name="consensus median", row=1, col=1,
+            )
+        else:
+            # Say so rather than drawing a lone GPS line that looks like a
+            # verdict. With no independent reference there is nothing to
+            # disagree with, and a bare trace would imply otherwise.
+            fig.add_annotation(
+                text=(
+                    "no independent reference in this window — "
+                    "configure NTP, Roughtime or WWVB for a consensus band"
+                ),
+                xref="x domain", yref="y domain", x=0.5, y=0.5,
+                showarrow=False, font={"color": pal.muted, "size": 13},
+                row=1, col=1,
+            )
+        fig.add_scatter(
+            x=[s.timestamp for s in gps], y=[s.value for s in gps], mode="lines",
+            line={"color": pal.series[0], "width": 2}, name="GPS", row=1, col=1,
+        )
+
+        # Rows 2+ — one channel per strip, one unit per strip.
+        status_by_channel = {s.channel: s for s in statuses}
+        for offset, channel in enumerate(strip_channels):
+            row = 2 + offset
+            samples = series.get(channel, [])
+            fig.add_scatter(
+                x=[s.timestamp for s in samples], y=[s.value for s in samples],
+                mode="lines", line={"color": pal.series[0], "width": 2},
+                name=channel, showlegend=False, row=row, col=1,
             )
             band = bands.get(channel)
             if band is not None:
-                # The step rule is abs(value - target) > threshold, so the band
-                # is centred on the target — not on zero.
-                for bound in (
-                    band.step_target + band.step_threshold,
-                    band.step_target - band.step_threshold,
-                ):
-                    fig.add_hline(y=bound, line_dash="dot", line_color="#c62828")
-            ch_alarms = [a for a in alarms if a.channel == channel]
-            if ch_alarms:
-                fig.add_scatter(
-                    x=[a.timestamp for a in ch_alarms],
-                    y=[a.value for a in ch_alarms],
-                    mode="markers",
-                    marker={"color": "#c62828", "size": 9, "symbol": "x"},
-                    name="alarms",
+                # Centred on the target, which is not always zero.
+                for bound in (band.step_target + band.step_threshold,
+                              band.step_target - band.step_threshold):
+                    fig.add_hline(
+                        y=bound, line_dash="dot", line_width=1,
+                        line_color=pal.status["critical"], row=row, col=1,
+                    )
+            gap = staleness_gap(status_by_channel[channel], now)
+            if gap is not None:
+                fig.add_vrect(
+                    x0=gap.start, x1=gap.end, fillcolor=pal.stale_fill,
+                    line_width=0, row=row, col=1,
                 )
-            fig.update_layout(
-                title=channel, height=260,
-                margin={"l": 40, "r": 10, "t": 40, "b": 30},
-            )
-            strips.append(dcc.Graph(figure=fig))
+            for detector, points in alarm_marks(
+                [a for a in alarms if a.channel == channel]
+            ).items():
+                fig.add_scatter(
+                    x=[pt[0] for pt in points], y=[pt[1] for pt in points],
+                    mode="markers",
+                    marker={"color": pal.status["critical"], "size": 9,
+                            "symbol": _MARKER_BY_DETECTOR.get(detector, "circle")},
+                    name=detector, showlegend=False, row=row, col=1,
+                )
+
+        fig.update_layout(
+            template="plotly_dark" if mode == "dark" else "plotly_white",
+            paper_bgcolor=pal.page, plot_bgcolor=pal.surface,
+            font={"color": pal.ink, "family": "system-ui, sans-serif"},
+            hovermode="x unified",
+            height=220 * (1 + len(strip_channels)),
+            margin={"l": 60, "r": 20, "t": 50, "b": 70},
+            # Below the plots: a top legend collides with row 1's subplot title.
+            legend={"orientation": "h", "yanchor": "top", "y": -0.04,
+                    "xanchor": "left", "x": 0},
+        )
+        fig.update_xaxes(gridcolor=pal.grid, zeroline=False)
+        fig.update_yaxes(gridcolor=pal.grid, zeroline=False)
 
         log = [
             html.Div(
                 f"[{a.detector:>9s}] {a.channel}  value={a.value:.4g}"
-                f"  threshold={a.threshold:g}  — {a.message}"
+                f"  threshold={a.threshold:g} — {a.message}"
             )
             for a in reversed(alarms[-25:])
         ]
-        return pills, strips, log or [html.Div("no alarms")]
+        return (
+            _hero(statuses, gps, envelope, now, pal, html, gps_tolerance),
+            _status_pills(statuses, pal, html),
+            fig,
+            log or [html.Div("no alarms")],
+        )
 
     return app
 

@@ -120,12 +120,25 @@ def alarm_marks(alarms: Sequence[Alarm]) -> dict[str, list[tuple[float, float]]]
 
 
 def last_agreement(
-    gps: Sequence[Sample], envelope: EnvelopeSeries
+    gps: Sequence[Sample], envelope: EnvelopeSeries, tolerance: float = 0.0
 ) -> float | None:
-    """The most recent instant GPS sat inside the consensus band.
+    """The most recent instant GPS agreed with the consensus band.
 
     This is the hero number: how long since the assembly and the satellite
     constellation last told the same story.
+
+    ``tolerance`` widens the band before the test, and passing it is normally
+    required rather than optional. A site with a single independent reference —
+    the common case, since holdover is always present while NTP and Roughtime
+    are opt-in — produces a *zero-width* band, and GPS can never sit exactly on
+    it in floating point. Callers should pass that channel's own step threshold,
+    so "agreement" means the daemon's own definition of close enough rather
+    than an invented one.
+
+    Args:
+        gps: GPS time-offset samples, ascending.
+        envelope: The consensus band.
+        tolerance: Half-width added to each side of the band before testing.
 
     Returns:
         That timestamp, or ``None`` if GPS never agreed (or there is no band).
@@ -142,7 +155,9 @@ def last_agreement(
             cursor += 1
         if envelope.timestamps[cursor] > sample.timestamp:
             continue  # the band had not started yet
-        if envelope.low[cursor] <= sample.value <= envelope.high[cursor]:
+        if (envelope.low[cursor] - tolerance
+                <= sample.value
+                <= envelope.high[cursor] + tolerance):
             latest = sample.timestamp
     return latest
 

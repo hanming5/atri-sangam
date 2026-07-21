@@ -161,3 +161,25 @@ class TestWorstStatus:
         from atri_sangam.dashboard.figures import worst_status
 
         assert worst_status([]) == "unknown"
+
+
+class TestLastAgreementTolerance:
+    """A single reference makes a zero-width band, so tolerance is load-bearing."""
+
+    def _hairline(self):
+        # One reference: low == high at every instant.
+        return EnvelopeSeries(timestamps=[1.0, 2.0], low=[0.0, 0.0],
+                              high=[0.0, 0.0], median=[0.0, 0.0])
+
+    def test_a_hairline_band_never_agrees_without_tolerance(self):
+        gps = [_s("gps_time_offset", 1.0, 0.001)]
+        assert last_agreement(gps, self._hairline()) is None
+
+    def test_tolerance_admits_a_near_miss(self):
+        gps = [_s("gps_time_offset", 1.0, 0.001)]
+        assert last_agreement(gps, self._hairline(), tolerance=0.5) == pytest.approx(1.0)
+
+    def test_tolerance_still_excludes_a_real_departure(self):
+        gps = [_s("gps_time_offset", 1.0, 0.001),   # within tolerance
+               _s("gps_time_offset", 2.0, 9.0)]     # far outside
+        assert last_agreement(gps, self._hairline(), tolerance=0.5) == pytest.approx(1.0)
