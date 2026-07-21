@@ -97,3 +97,38 @@ class TestStaticLog:
                 bad += 1
         assert ok == 10
         assert bad == 1
+
+
+class TestLatLonRange:
+    """Degrees are bounded, matching SiteConfig's own range checks."""
+
+    def _rmc(self, lat_field: str, lat_hemi: str) -> str:
+        return wrap(
+            f"GPRMC,120000.00,A,{lat_field},{lat_hemi},"
+            "00000.0900,W,0.0,0.0,180726,,,A"
+        )
+
+    def test_latitude_above_90_is_rejected(self):
+        # 9130.0000 parses as 91 degrees 30 minutes = 91.5 deg — checksum-valid,
+        # physically impossible, and previously accepted.
+        with pytest.raises(NmeaParseError):
+            nmea.parse_rmc(self._rmc("9130.0000", "N"))
+
+    def test_valid_high_latitude_still_accepted(self):
+        data = nmea.parse_rmc(self._rmc("8930.0000", "N"))
+        assert data.latitude_deg == pytest.approx(89.5)
+
+    def test_exactly_90_degrees_is_accepted(self):
+        data = nmea.parse_rmc(self._rmc("9000.0000", "N"))
+        assert data.latitude_deg == pytest.approx(90.0)
+
+    def test_longitude_above_180_is_rejected(self):
+        with pytest.raises(NmeaParseError):
+            nmea._parse_latlon("18100.0000", "E")
+
+    def test_the_hemisphere_letter_fixes_the_limit(self):
+        # 179.5 is a fine longitude and an impossible latitude — same digits,
+        # different limit, which is why the hemisphere can drive the bound.
+        assert nmea._parse_latlon("17930.0000", "E") == pytest.approx(179.5)
+        with pytest.raises(NmeaParseError):
+            nmea._parse_latlon("17930.0000", "N")
