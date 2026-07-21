@@ -24,6 +24,8 @@ CH_SOLAR = "solar_elevation_residual"  # degrees: observed minus predicted eleva
 CH_WWVB_TIME = "wwvb_time_offset"       # seconds: WWVB radio UTC minus local clock
 CH_ROUGHTIME_TIME = "roughtime_time_offset"  # seconds: Roughtime midpoint minus local clock
 CH_NTP_SPREAD = "ntp_consensus_spread"  # seconds: max deviation of any server from NTP consensus
+CH_ROUGHTIME_SPREAD = "roughtime_consensus_spread"  # seconds: max deviation of any server from Roughtime consensus
+CH_ROUGHTIME_VERIFY_FAIL = "roughtime_verify_failures"  # count: servers failing crypto verification this round
 CH_GPS_CN0_SPREAD = "gps_cn0_spread"   # dB-Hz: std-dev of per-SV C/N0; collapse toward 0 = spoof tell
 
 
