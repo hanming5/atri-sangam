@@ -384,7 +384,10 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
 
 def main(argv: list[str] | None = None) -> int:
     """Entry point for ``atri-sangam-run``."""
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     args = build_args(argv)
     monitor, store = build_monitor(args)
     # Never log the DSN: it may embed credentials (postgresql://user:pass@host).

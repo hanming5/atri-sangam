@@ -21,6 +21,7 @@ class Interval:
 
     @property
     def midpoint(self) -> float:
+        """Centre of the interval — the offset this source is reporting."""
         return (self.lo + self.hi) / 2.0
 
 

@@ -146,7 +146,7 @@ class TestExportDemo:
         """The step threshold would hide this: CUSUM exists to catch drift that
         stays under it, so an agreement clock keyed to the step threshold would
         report agreement throughout the attack it is illustrating."""
-        from atri_sangam.dashboard.app import INDEPENDENT_TIME_CHANNELS, build_view
+        from atri_sangam.dashboard.app import build_view
         from atri_sangam.dashboard.figures import last_agreement
 
         store, meta = _demo_store("time_walk")

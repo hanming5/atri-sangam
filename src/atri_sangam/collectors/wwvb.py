@@ -115,6 +115,7 @@ class SymbolFrameReceiver:
     """
 
     def frames(self, symbols: Iterable[Symbol]) -> Iterator[list[Symbol]]:
+        """Group symbols into one-minute frames, split on the marker pair."""
         prev_marker = False
         frame: list[Symbol] | None = None
         for sym in symbols:

@@ -123,7 +123,11 @@ def run_comparison(
                 Sample(CH_NTP_TIME, frame.true_unix_time, ntp_offset_fn(frame.true_unix_time))
             )
             engine.ingest(
-                Sample(CH_ROUGHTIME_TIME, frame.true_unix_time, roughtime_offset_fn(frame.true_unix_time))
+                Sample(
+                    CH_ROUGHTIME_TIME,
+                    frame.true_unix_time,
+                    roughtime_offset_fn(frame.true_unix_time),
+                )
             )
             next_ntp += ntp_poll_s
         engine.check_staleness(frame.true_unix_time)
@@ -177,19 +181,31 @@ def _print_report(scenario: str, rows: list[CompareRow], engine: DiscrepancyEngi
     start_ts = _START.timestamp()
 
     print(f"\nThree-stream comparison — scenario: {scenario}")
-    print("  stream A: simulated GPS   stream B: independent NTP (injected, honest)   stream C: Roughtime (injected, honest)\n")
-    print(f"  {'t(s)':>5}  {'gps_time_offset':>16}  {'ntp_time_offset':>16}  {'roughtime_time_offset':>18}")
+    print(
+        "  stream A: simulated GPS   stream B: independent NTP (injected, honest)"
+        "   stream C: Roughtime (injected, honest)\n"
+    )
+    print(
+        f"  {'t(s)':>5}  {'gps_time_offset':>16}  {'ntp_time_offset':>16}"
+        f"  {'roughtime_time_offset':>18}"
+    )
     print(f"  {'-' * 5}  {'-' * 16}  {'-' * 16}  {'-' * 18}")
     step = max(1, len(rows) // 12)
     for row in rows[::step]:
         gps = "     -" if row.gps_time_offset is None else f"{row.gps_time_offset:+.3f}"
         ntp = "     -" if row.ntp_time_offset is None else f"{row.ntp_time_offset:+.3f}"
-        roughtime = "     -" if row.roughtime_time_offset is None else f"{row.roughtime_time_offset:+.3f}"
+        roughtime = (
+            "     -" if row.roughtime_time_offset is None
+            else f"{row.roughtime_time_offset:+.3f}"
+        )
         gflag = " ALARM" if row.gps_status == "alarm" else ""
         nflag = " ALARM" if row.ntp_status == "alarm" else ""
         print(f"  {row.t:5.0f}  {gps:>10}{gflag:<6}  {ntp:>10}{nflag:<6}  {roughtime:>12}")
 
-    print(f"\n  GPS alarms: {gps_alarms}   NTP alarms: {ntp_alarms}   Roughtime alarms: {roughtime_alarms}")
+    print(
+        f"\n  GPS alarms: {gps_alarms}   NTP alarms: {ntp_alarms}"
+        f"   Roughtime alarms: {roughtime_alarms}"
+    )
     if gps_alarms and not ntp_alarms and not roughtime_alarms:
         when = "" if first_gps_alarm is None else f" (first at t={first_gps_alarm - start_ts:.0f}s)"
         print(

@@ -4,8 +4,15 @@ from __future__ import annotations
 
 import pytest
 
-from atri_sangam.dashboard.figures import EnvelopeSeries, consensus_envelope
-from atri_sangam.models import Sample
+from atri_sangam.dashboard.figures import (
+    EnvelopeSeries,
+    Gap,
+    alarm_marks,
+    consensus_envelope,
+    last_agreement,
+    staleness_gap,
+)
+from atri_sangam.models import Alarm, ChannelStatus, ChannelStatusRecord, Sample
 
 
 def _s(channel, ts, value):
@@ -67,12 +74,6 @@ def test_median_is_the_middle_reference():
         "c": [_s("c", 1.0, 10.0)],
     })
     assert env.median == pytest.approx([1.0])
-
-
-from atri_sangam.dashboard.figures import (
-    Gap, alarm_marks, last_agreement, staleness_gap,
-)
-from atri_sangam.models import Alarm, ChannelStatus, ChannelStatusRecord
 
 
 def _status(status, last_ts):

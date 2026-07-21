@@ -16,7 +16,9 @@ from atri_sangam.collectors.wwvb import (
     decode_frame,
     symbol_from_low_ms,
 )
+from atri_sangam.collectors.wwvb import WwvbCollector, WwvbReading
 from atri_sangam.exceptions import WwvbDecodeError
+from atri_sangam.models import CH_WWVB_TIME
 
 
 class TestSymbolFromLowMs:
@@ -122,10 +124,6 @@ class TestSymbolFrameReceiver:
         # A run with no consecutive markers never yields a frame.
         stream = [Symbol.ZERO, Symbol.ONE] * 100
         assert list(SymbolFrameReceiver().frames(iter(stream))) == []
-
-
-from atri_sangam.collectors.wwvb import WwvbCollector, WwvbReading
-from atri_sangam.models import CH_WWVB_TIME
 
 
 class _FakeReceiver:

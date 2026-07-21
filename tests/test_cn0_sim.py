@@ -52,6 +52,8 @@ def test_cn0_uniform_isolated_to_one_constellation():
 
 def test_dropout_frame_carries_no_gsv():
     sim = NmeaSimulator(_SITE, _START, seed=0)
-    frames = list(sim.frames(duration_s=5.0, scenario=Dropout(begin_at_s=2.0, duration_s=2.0), rate_hz=1.0))
+    frames = list(sim.frames(
+        duration_s=5.0,
+        scenario=Dropout(begin_at_s=2.0, duration_s=2.0), rate_hz=1.0))
     assert frames[0].gsv, "healthy frame should carry GSV sentences"
     assert frames[2].gsv == (), "dropout frame should carry no GSV"
