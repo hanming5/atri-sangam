@@ -47,6 +47,7 @@ class EdgeRecordSource:
         self._opener = opener
 
     def edges(self) -> Iterator[tuple[float, bool]]:
+        """Yield ``(timestamp, level)`` edges parsed from the record stream."""
         if self._stream is None:
             self._stream = self._opener()  # deferred open (may block on a FIFO writer)
         for line in self._stream:
@@ -63,6 +64,7 @@ class EdgeRecordSource:
             yield ts, parts[1] == "1"
 
     def close(self) -> None:
+        """Close the edge-record stream. Idempotent."""
         if self._stream is None:
             return  # opener path, never opened — nothing to close
         try:
@@ -145,4 +147,5 @@ class WwvbCaptureReceiver:
         self._prev_marker = False
 
     def close(self) -> None:
+        """Release the underlying edge stream. Idempotent."""
         self._source.close()

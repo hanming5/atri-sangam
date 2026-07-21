@@ -20,27 +20,109 @@ from ..models import Alarm, ChannelStatusRecord, ChannelThresholds, Sample
 class Store(Protocol):
     """Persist and query samples and alarms."""
 
-    def add_sample(self, sample: Sample) -> None: ...
+    def add_sample(self, sample: Sample) -> None:
+        """Persist one sample.
 
-    def add_alarm(self, alarm: Alarm) -> None: ...
+        Raises:
+            StorageError: On any write failure, including a closed or
+                read-only store. A monitor that silently drops its evidence
+                trail is worse than one that stops loudly.
+        """
+        ...
 
-    def samples(self, channel: str, since: float | None = None) -> list[Sample]: ...
+    def add_alarm(self, alarm: Alarm) -> None:
+        """Persist one alarm, with its full provenance.
 
-    def alarms(self, since: float | None = None) -> list[Alarm]: ...
+        Raises:
+            StorageError: On any write failure.
+        """
+        ...
 
-    def channels(self) -> list[str]: ...
+    def samples(self, channel: str, since: float | None = None) -> list[Sample]:
+        """Fetch a channel's samples, oldest first.
 
-    def set_channel_status(self, record: ChannelStatusRecord) -> None: ...
+        Args:
+            channel: Channel name.
+            since: Lower bound on timestamp, inclusive. ``None`` returns all.
 
-    def channel_statuses(self) -> list[ChannelStatusRecord]: ...
+        Returns:
+            Samples in timestamp order; empty for an unknown channel.
 
-    def set_channel_thresholds(self, record: ChannelThresholds) -> None: ...
+        Raises:
+            StorageError: On any read failure.
+        """
+        ...
 
-    def channel_thresholds(self) -> list[ChannelThresholds]: ...
+    def alarms(self, since: float | None = None) -> list[Alarm]:
+        """Fetch alarms across every channel, oldest first.
 
-    def close(self) -> None: ...
+        Args:
+            since: Lower bound on timestamp, inclusive. ``None`` returns all.
 
-    def __enter__(self) -> "Store": ...
+        Returns:
+            Alarms in timestamp order.
+
+        Raises:
+            StorageError: On any read failure.
+        """
+        ...
+
+    def channels(self) -> list[str]:
+        """List the channels that have samples, name-ordered.
+
+        Raises:
+            StorageError: On any read failure.
+        """
+        ...
+
+    def set_channel_status(self, record: ChannelStatusRecord) -> None:
+        """Publish one channel's health, replacing any previous value.
+
+        Keyed by channel: a write updates rather than appends, so the store
+        holds the monitor's current verdict rather than a history of verdicts.
+
+        Raises:
+            StorageError: On any write failure, including a read-only store.
+        """
+        ...
+
+    def channel_statuses(self) -> list[ChannelStatusRecord]:
+        """Published health for every channel, name-ordered.
+
+        Raises:
+            StoreSchemaError: The database predates channel-state publishing.
+            StorageError: On any other read failure.
+        """
+        ...
+
+    def set_channel_thresholds(self, record: ChannelThresholds) -> None:
+        """Publish the detector settings actually applied to one channel.
+
+        Keyed by channel, like :meth:`set_channel_status`. Viewers draw bands
+        from these rather than assuming defaults, so what is displayed is
+        provably what is enforced.
+
+        Raises:
+            StorageError: On any write failure, including a read-only store.
+        """
+        ...
+
+    def channel_thresholds(self) -> list[ChannelThresholds]:
+        """Applied detector settings for every published channel.
+
+        Raises:
+            StoreSchemaError: The database predates threshold publishing.
+            StorageError: On any other read failure.
+        """
+        ...
+
+    def close(self) -> None:
+        """Release the backend's resources. Idempotent."""
+        ...
+
+    def __enter__(self) -> "Store":
+        """Enter a context manager; returns the store itself."""
+        ...
 
     def __exit__(
         self,

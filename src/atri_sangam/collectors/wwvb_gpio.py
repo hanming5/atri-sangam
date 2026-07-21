@@ -40,6 +40,7 @@ class GpioEdgeSource:
         self._reader = reader if reader is not None else _default_reader(chip, line)
 
     def edges(self) -> Iterator[tuple[float, bool]]:
+        """Yield ``(timestamp, level)`` edges read from the GPIO line."""
         for ts, is_rising in self._reader.events():
             # Falling edge (pin low) = carrier reduced = envelope low, unless the
             # module's output polarity is inverted.
@@ -47,6 +48,7 @@ class GpioEdgeSource:
             yield ts, is_low
 
     def close(self) -> None:
+        """Release the GPIO line request. Idempotent."""
         self._reader.close()
 
 

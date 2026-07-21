@@ -75,6 +75,7 @@ class SimulatorSource:
         self._clock = clock
 
     def lines(self) -> Iterator[str]:
+        """Yield the scenario's NMEA sentences, paced in real time when asked."""
         started = self._clock()
         for i, frame in enumerate(
             self._sim.frames(self._duration, self._scenario, self._rate)
@@ -94,6 +95,7 @@ class SimulatorSource:
                 yield from frame.gsv  # satellites-in-view cycle (C/N0 channel)
 
     def close(self) -> None:
+        """No-op: the simulator holds no external resource."""
         pass
 
 
@@ -131,6 +133,7 @@ class GpsdSource:
         self._fp = None
 
     def lines(self) -> Iterator[str]:
+        """Yield NMEA sentences from gpsd, skipping its JSON control objects."""
         self._sock = self._connect()
         self._sock.sendall(self._WATCH)
         self._fp = self._sock.makefile("r", encoding="ascii", errors="replace")
@@ -142,6 +145,7 @@ class GpsdSource:
                 yield line
 
     def close(self) -> None:
+        """Close the gpsd socket and its file wrapper. Idempotent."""
         for closer in (self._fp, self._sock):
             try:
                 if closer is not None:
@@ -188,6 +192,7 @@ class SerialSource:
         return serial.Serial(self._port, self._baud, timeout=None)
 
     def lines(self) -> Iterator[str]:
+        """Yield NMEA sentences read from the serial port, bounded per read."""
         self._handle = self._open_handle()
         # Bounded read, same reasoning as GpsdSource: pyserial inherits
         # readline(size) from io.IOBase.
@@ -197,6 +202,7 @@ class SerialSource:
                 yield line
 
     def close(self) -> None:
+        """Release the serial handle; makes readline() return b"" and end lines()."""
         try:
             if self._handle is not None:
                 self._handle.close()

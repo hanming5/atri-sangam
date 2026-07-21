@@ -139,6 +139,10 @@ class TimescaleStore:
 
     # -- writes ----------------------------------------------------------
     def add_sample(self, sample: Sample) -> None:
+        """Insert one sample into the samples hypertable.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         self._write(
             "INSERT INTO samples (channel, ts, value) VALUES (%s, to_timestamp(%s), %s)",
             (sample.channel, sample.timestamp, sample.value),
@@ -146,6 +150,10 @@ class TimescaleStore:
         )
 
     def add_alarm(self, alarm: Alarm) -> None:
+        """Insert one alarm into the alarms hypertable.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         self._write(
             "INSERT INTO alarms (channel, ts, detector, value, threshold, message)"
             " VALUES (%s, to_timestamp(%s), %s, %s, %s, %s)",
@@ -155,6 +163,10 @@ class TimescaleStore:
         )
 
     def set_channel_status(self, record: ChannelStatusRecord) -> None:
+        """Upsert one channel's published status, keyed on channel.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         self._write(
             "INSERT INTO channel_status (channel, status, last_value, last_ts,"
             " sample_count, alarm_count, updated_ts)"
@@ -170,6 +182,10 @@ class TimescaleStore:
         )
 
     def set_channel_thresholds(self, record: ChannelThresholds) -> None:
+        """Upsert one channel's applied detector settings, keyed on channel.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         self._write(
             "INSERT INTO channel_thresholds (channel, step_threshold, step_target,"
             " cusum_k, cusum_h, cusum_target, max_sample_age_s)"
@@ -195,6 +211,13 @@ class TimescaleStore:
 
     # -- reads -----------------------------------------------------------
     def samples(self, channel: str, since: float | None = None) -> list[Sample]:
+        """Fetch a channel's samples, oldest first.
+
+        Timestamps round-trip through ``extract(epoch from ts)`` so values
+        match the SQLite backend exactly.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         sql = "SELECT channel, extract(epoch from ts), value FROM samples WHERE channel = %s"
         params: tuple = (channel,)
         if since is not None:
@@ -204,6 +227,10 @@ class TimescaleStore:
         return [Sample(c, t, v) for c, t, v in self._read(sql, params, "samples")]
 
     def alarms(self, since: float | None = None) -> list[Alarm]:
+        """Fetch alarms across every channel, oldest first.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         sql = (
             "SELECT channel, extract(epoch from ts), detector, value, threshold, message"
             " FROM alarms"
@@ -216,12 +243,20 @@ class TimescaleStore:
         return [Alarm(*row) for row in self._read(sql, params, "alarms")]
 
     def channels(self) -> list[str]:
+        """List the channels that have samples, name-ordered.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         rows = self._read(
             "SELECT DISTINCT channel FROM samples ORDER BY channel", (), "channels"
         )
         return [r[0] for r in rows]
 
     def channel_statuses(self) -> list[ChannelStatusRecord]:
+        """Published health for every channel, name-ordered.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         rows = self._read(
             "SELECT channel, status, last_value, last_ts, sample_count,"
             " alarm_count, updated_ts FROM channel_status ORDER BY channel",
@@ -238,6 +273,10 @@ class TimescaleStore:
         ]
 
     def channel_thresholds(self) -> list[ChannelThresholds]:
+        """Applied detector settings for every published channel.
+
+        See :class:`~atri_sangam.storage.base.Store` for the full contract.
+        """
         rows = self._read(
             "SELECT channel, step_threshold, step_target, cusum_k, cusum_h,"
             " cusum_target, max_sample_age_s FROM channel_thresholds"
