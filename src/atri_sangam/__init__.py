@@ -3,4 +3,4 @@
 See README.md and openspec/ for architecture and requirements.
 """
 
-__version__ = "0.1.6"
+__version__ = "0.1.7"

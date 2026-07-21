@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "atri-sangam"
-version = "0.1.6"
+version = "0.1.7"
 description = "Fixed-site GPS/PNT integrity monitor: cross-checks GPS against NTP, local-clock holdover, and celestial predictions, with anomaly detection and a live dashboard."
 readme = "README.md"
 license = { text = "MIT" }
