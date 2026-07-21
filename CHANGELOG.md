@@ -44,6 +44,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alarmed forever.** Channel status reports `alarm` only while an alarm is
   recent, measured against the channel's newest sample. The cumulative alarm
   count is still published as context, but no longer determines status.
+- **The NMEA parser's untrusted input is now bounded and range-checked.**
+  `_parse_latlon` rejects degrees outside the range implied by the hemisphere
+  letter — a checksum-valid `9130.0000,N` previously parsed to 91.5° latitude
+  and flowed into the distance calculation as a numerically valid, meaningless
+  value. `validate_sentence` refuses anything longer than the NMEA 0183 maximum
+  of 82 characters before computing the checksum, and the gpsd and serial
+  transports bound each read, so a stream that never sends a line terminator
+  cannot be buffered without limit.
+
+### Changed
+
+- Sentences longer than the NMEA 0183 maximum of 82 characters are now
+  rejected. A non-conforming receiver that emits longer sentences will have
+  them dropped and logged rather than parsed.
 
 ## [0.1.7] — 2026-07-21
 

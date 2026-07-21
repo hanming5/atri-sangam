@@ -88,8 +88,15 @@ class FakeSerial:
         self._chunks = list(chunks)
         self.closed = False
 
-    def readline(self) -> bytes:
-        return self._chunks.pop(0) if self._chunks else b""
+    def readline(self, size: int = -1) -> bytes:
+        """Pop a canned line, honouring a byte cap like io.IOBase.readline."""
+        if not self._chunks:
+            return b""
+        chunk = self._chunks[0]
+        if size is not None and 0 <= size < len(chunk):
+            self._chunks[0] = chunk[size:]      # remainder waits for the next read
+            return chunk[:size]
+        return self._chunks.pop(0)
 
     def close(self) -> None:
         self.closed = True
@@ -130,3 +137,38 @@ class TestSerialSource:
         src = SerialSource("/dev/ttyUSB0")  # no open_serial → real path
         with pytest.raises(ConfigError):
             next(src.lines())
+
+
+class TestTransportLineBounds:
+    """A stream that never sends a newline must not grow the read unbounded."""
+
+    def test_gpsd_read_is_bounded(self):
+        from atri_sangam.runner.sources import MAX_LINE_BYTES, GpsdSource
+
+        # One '$' followed by a very long run with no newline anywhere.
+        sock = FakeSocket("$" + "A" * (MAX_LINE_BYTES * 10))
+        src = GpsdSource(connect=lambda: sock)
+        lines = list(src.lines())
+        assert lines, "the bounded read still yields what it managed to read"
+        assert all(len(line) <= MAX_LINE_BYTES for line in lines)
+
+    def test_serial_read_is_bounded(self):
+        from atri_sangam.runner.sources import MAX_LINE_BYTES, SerialSource
+
+        handle = FakeSerial([b"$" + b"A" * (MAX_LINE_BYTES * 10)])
+        src = SerialSource("/dev/null", open_serial=lambda: handle)
+        lines = list(src.lines())
+        assert all(len(line) <= MAX_LINE_BYTES for line in lines)
+        src.close()
+
+    def test_serial_still_yields_normal_sentences(self):
+        from atri_sangam.runner.sources import SerialSource
+
+        handle = FakeSerial([
+            b"$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX\r\n",
+        ])
+        src = SerialSource("/dev/null", open_serial=lambda: handle)
+        assert list(src.lines()) == [
+            "$GPRMC,120000.00,A,5128.00,N,00000.10,W,0.0,0.0,180726,,,A*XX"
+        ]
+        src.close()

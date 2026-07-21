@@ -17,6 +17,13 @@ from ..exceptions import ConfigError
 from ..simulators.nmea_sim import NmeaSimulator, Scenario
 
 
+# Read cap per line. Comfortably above the NMEA 0183 maximum of 82 so a
+# conforming sentence is never truncated, while still bounding what a stream
+# that never sends a newline can make us buffer. An over-long line is truncated
+# here and then refused by validate_sentence, which enforces the real limit.
+MAX_LINE_BYTES = 128
+
+
 @runtime_checkable
 class NmeaSource(Protocol):
     """A closable stream of raw NMEA sentence lines."""
@@ -100,7 +107,9 @@ class GpsdSource:
         self._sock = self._connect()
         self._sock.sendall(self._WATCH)
         self._fp = self._sock.makefile("r", encoding="ascii", errors="replace")
-        for raw in self._fp:
+        # Bounded read: a stream that never sends a newline cannot make us
+        # buffer without limit before the parser is ever consulted.
+        for raw in iter(lambda: self._fp.readline(MAX_LINE_BYTES), ""):
             line = raw.strip()
             if line.startswith("$"):  # NMEA sentence; skip gpsd JSON control objects
                 yield line
@@ -153,7 +162,9 @@ class SerialSource:
 
     def lines(self) -> Iterator[str]:
         self._handle = self._open_handle()
-        for raw in iter(self._handle.readline, b""):
+        # Bounded read, same reasoning as GpsdSource: pyserial inherits
+        # readline(size) from io.IOBase.
+        for raw in iter(lambda: self._handle.readline(MAX_LINE_BYTES), b""):
             line = raw.decode("ascii", "replace").strip()
             if line.startswith("$"):
                 yield line

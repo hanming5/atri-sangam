@@ -15,6 +15,11 @@ from datetime import datetime, timezone
 
 from ..exceptions import NmeaChecksumError, NmeaParseError
 
+# NMEA 0183 caps a sentence at 82 characters including the leading '$' and the
+# trailing CRLF. Bounding here keeps the checksum XOR proportional to a fixed
+# maximum rather than to whatever a transport hands us.
+MAX_SENTENCE_LEN = 82
+
 
 def compute_checksum(payload: str) -> str:
     """XOR checksum of an NMEA payload (text between ``$`` and ``*``).
@@ -45,6 +50,12 @@ def validate_sentence(sentence: str) -> str:
         NmeaChecksumError: If the checksum does not match the payload.
     """
     s = sentence.strip()
+    # Length first: an over-long input is refused without being scanned.
+    if len(s) > MAX_SENTENCE_LEN:
+        raise NmeaParseError(
+            f"sentence too long: {len(s)} chars exceeds the NMEA 0183 maximum "
+            f"of {MAX_SENTENCE_LEN}: {s[:30]!r}..."
+        )
     if not s.startswith("$"):
         raise NmeaParseError(f"sentence does not start with '$': {s[:20]!r}")
     star = s.rfind("*")
@@ -62,8 +73,14 @@ def validate_sentence(sentence: str) -> str:
 def _parse_latlon(value: str, hemi: str) -> float:
     """Convert NMEA ``ddmm.mmmm``/``dddmm.mmmm`` + hemisphere to signed degrees.
 
+    The hemisphere letter also fixes the valid range: ``N``/``S`` are latitudes
+    (|deg| <= 90), ``E``/``W`` longitudes (|deg| <= 180). Bounding here matters
+    because a checksum-valid but impossible fix would otherwise flow into
+    ``haversine_m()`` and produce a numerically valid, meaningless distance.
+
     Raises:
-        NmeaParseError: On empty/invalid fields or bad hemisphere letters.
+        NmeaParseError: On empty/invalid fields, bad hemisphere letters,
+            minutes >= 60, or degrees outside the hemisphere's range.
     """
     if not value or hemi not in ("N", "S", "E", "W"):
         raise NmeaParseError(f"invalid lat/lon field: {value!r} {hemi!r}")
@@ -76,6 +93,12 @@ def _parse_latlon(value: str, hemi: str) -> float:
     if minutes >= 60:
         raise NmeaParseError(f"minutes >= 60 in lat/lon field: {value!r}")
     deg = degrees + minutes / 60.0
+    limit = 90.0 if hemi in ("N", "S") else 180.0
+    if deg > limit:
+        raise NmeaParseError(
+            f"{'latitude' if limit == 90.0 else 'longitude'} out of range: "
+            f"{deg:g} deg exceeds {limit:g} ({value!r} {hemi!r})"
+        )
     return -deg if hemi in ("S", "W") else deg
 
 
