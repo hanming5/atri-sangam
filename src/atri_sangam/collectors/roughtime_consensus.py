@@ -36,6 +36,13 @@ from .roughtime import RoughtimeClient
 
 logger = logging.getLogger(__name__)
 
+# Honest Roughtime servers publish uncertainties in the milliseconds-to-low-
+# seconds range. RADI arrives as an unbounded uint32 of microseconds (up to
+# ~4295s), and a server's Marzullo interval is sized directly by it -- an
+# unbounded radius would let one malicious server's interval overlap every
+# other server and manufacture a quorum that should not exist.
+MAX_RADIUS_S = 10.0
+
 
 class MultiRoughtimeCollector:
     """Consensus adapter over several :class:`RoughtimeClient` instances.
@@ -123,6 +130,14 @@ class MultiRoughtimeCollector:
                     "Roughtime server dropped from consensus round: negative "
                     "round-trip time %.6fs (local clock stepped mid-exchange)",
                     rtt,
+                )
+                continue
+            if result.radius_s > MAX_RADIUS_S:
+                logger.warning(
+                    "Roughtime server dropped from consensus round: implausible "
+                    "radius %.6fs exceeds sanity bound %.1fs",
+                    result.radius_s,
+                    MAX_RADIUS_S,
                 )
                 continue
 

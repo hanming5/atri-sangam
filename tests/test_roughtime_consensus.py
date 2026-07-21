@@ -117,3 +117,49 @@ class TestIntervalConstruction:
         only_bad = [bad, FakeClient(offset_s=0.0, rtt_s=-0.5)]
         with pytest.raises(RoughtimeConsensusError):
             MultiRoughtimeCollector(only_bad, time_func=lambda: 500.0).collect()
+
+
+class TestRadiusBound:
+    def test_implausible_radius_is_dropped_not_miscounted(self):
+        # An implausibly wide RADI is a legitimately-signed but untrustworthy
+        # claim, not a forged one -- it must be dropped without touching the
+        # verify-failure counter, which alarms on a single occurrence.
+        clients = [
+            FakeClient(offset_s=0.0),
+            FakeClient(offset_s=0.0),
+            FakeClient(offset_s=0.0, radius_s=1000.0),
+        ]
+        samples = _by_channel(
+            MultiRoughtimeCollector(clients, min_agreement=2, time_func=lambda: 500.0).collect()
+        )
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=0.02)
+        assert samples[CH_ROUGHTIME_VERIFY_FAIL].value == 0.0
+
+    def test_wide_radius_liar_cannot_force_a_false_quorum(self):
+        # Defends against: a single malicious server signing an enormous RADI
+        # so its interval overlaps every honest server, manufacturing a
+        # quorum (and picking the "winner" via marzullo's narrowest-region
+        # tie-break) between two honest servers that genuinely disagree.
+        # Honest A ~0.0, honest B ~10.0 must fail the round; without the
+        # radius bound, the liar's oversized interval bridges both and the
+        # round wrongly succeeds.
+        clients = [
+            FakeClient(offset_s=0.0),
+            FakeClient(offset_s=10.0),
+            FakeClient(offset_s=0.0, radius_s=1000.0),
+        ]
+        with pytest.raises(RoughtimeConsensusError):
+            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+
+    def test_radius_at_the_boundary_is_accepted(self):
+        # The bound is exclusive (> not >=): a radius exactly at the limit
+        # must still contribute its interval.
+        clients = [
+            FakeClient(offset_s=0.0),
+            FakeClient(offset_s=0.0),
+            FakeClient(offset_s=0.0, radius_s=10.0),
+        ]
+        samples = _by_channel(
+            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+        )
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=0.02)
