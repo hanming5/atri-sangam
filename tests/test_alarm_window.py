@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from atri_sangam import models
+from atri_sangam.discrepancy.engine import DiscrepancyEngine
 from atri_sangam.config import (
     CN0_DETECTOR,
     FALLBACK_DETECTOR,
@@ -15,6 +16,7 @@ from atri_sangam.config import (
     StepConfig,
 )
 from atri_sangam.exceptions import ThresholdConfigError
+from atri_sangam.models import Sample
 
 SITE = SiteConfig(name="t", latitude_deg=51.5, longitude_deg=0.0)
 
@@ -54,9 +56,6 @@ def test_clear_windows_span_the_channel_cadence():
         d = detectors[channel]
         assert d.alarm_clear_s > d.max_sample_age_s, channel
 
-
-from atri_sangam.discrepancy.engine import DiscrepancyEngine
-from atri_sangam.models import Sample
 
 CH = models.CH_GPS_TIME  # step threshold 0.5, alarm_clear_s 60
 
