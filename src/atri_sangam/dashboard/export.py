@@ -22,6 +22,7 @@ from ..runner.publisher import StatusPublisher
 from .app import _STATUS_ROLE
 from ..storage.store import SqliteStore
 from .docs_registry import DETECTOR_DOCS, TERMS, doc_for
+from .og_card import CARD_ALT, CARD_H, CARD_NAME, CARD_PATH, CARD_W
 
 SCENARIOS = ("clean", "time_walk", "position_jump", "dropout")
 
@@ -294,7 +295,7 @@ def _detectors_html() -> str:
     )
 
 
-def _page_html(scenario: str, view, meta: DemoMeta, pal) -> str:
+def _page_html(scenario: str, view, meta: DemoMeta, pal, base_url=None) -> str:
     """One standalone page: banner, intro, hero, pills, figure, panels, nav."""
     from .figures import last_agreement, worst_status
 
@@ -327,10 +328,15 @@ def _page_html(scenario: str, view, meta: DemoMeta, pal) -> str:
         config={"displaylogo": False}, div_id=f"chart-{scenario}",
     )
     title = scenario.replace("_", " ")
+    og = _og_html(
+        base_url, f"{scenario.replace('_', '-')}.html",
+        f"Atri Sangam — {title.title()} — demo", _short(_INTROS[scenario]),
+    )
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Atri Sangam — {title} — demo</title>
+{og}
 <style>{_stylesheet(pal)}</style>
 </head><body>
 <div class="wrap">
@@ -362,6 +368,71 @@ def _page_html(scenario: str, view, meta: DemoMeta, pal) -> str:
 """
 
 
+_SITE_NAME = "Mambakkam"
+_DEMO_PATH = "/demos/atri-sangam"
+
+
+def _og_html(base_url, page: str, title: str, description: str) -> str:
+    """The Open Graph block for one page, or nothing without a base URL.
+
+    ``og:image`` and ``og:url`` must be absolute, and this exporter otherwise
+    emits only relative links — which is what keeps its output portable. The
+    flag is the seam: given a host, the pages become site-specific on purpose;
+    without one they stay host-neutral.
+
+    Args:
+        base_url: Site origin, e.g. ``https://mambakkam.net``. ``None`` returns
+            an empty string.
+        page: File name, e.g. ``time-walk.html``.
+        title: Page title.
+        description: Already shortened to fit ``og:description``.
+    """
+    if not base_url:
+        return ""
+    root = f"{base_url.rstrip('/')}{_DEMO_PATH}"
+    tags = (
+        ("og:type", "website"),
+        ("og:site_name", _SITE_NAME),
+        ("og:title", title),
+        ("og:description", description),
+        ("og:url", f"{root}/{page}"),
+        ("og:image", f"{root}/{CARD_NAME}"),
+        ("og:image:width", str(CARD_W)),
+        ("og:image:height", str(CARD_H)),
+        ("og:image:alt", CARD_ALT),
+    )
+    meta = "".join(
+        f'<meta property="{prop}" content="{_html.escape(value)}">'
+        for prop, value in tags
+    )
+    return (
+        meta
+        + '<meta name="twitter:card" content="summary_large_image">'
+        + f'<meta name="description" content="{_html.escape(description)}">'
+    )
+
+
+def _copy_social_card(out) -> None:
+    """Place the committed card beside the pages.
+
+    Raises:
+        AtriSangamError: The asset is missing. Writing pages that point at an
+            image which is not there would look identical to a working export
+            while producing bare links everywhere they are posted.
+    """
+    import shutil
+    from pathlib import Path
+
+    from ..exceptions import AtriSangamError
+
+    if not CARD_PATH.is_file():
+        raise AtriSangamError(
+            f"social card not found at {CARD_PATH}; regenerate it with "
+            "atri-sangam-og-card (needs the [og] extra)"
+        )
+    shutil.copyfile(CARD_PATH, Path(out) / CARD_NAME)
+
+
 def _copy_plotly_runtime(out) -> None:
     """Place one shared ``plotly.min.js`` beside the pages.
 
@@ -387,8 +458,14 @@ def _copy_plotly_runtime(out) -> None:
     shutil.copyfile(source, Path(out) / "plotly.min.js")
 
 
-def export_demo(out_dir) -> list:
+def export_demo(out_dir, base_url=None) -> list:
     """Render every scenario to standalone HTML in ``out_dir``.
+
+    Args:
+        out_dir: Destination directory, created if absent.
+        base_url: Site origin. Given, the pages carry Open Graph metadata and
+            the social card is copied beside them; omitted, the output is
+            host-neutral and identical to what it was before.
 
     Returns:
         The written page paths. ``plotly.min.js`` is written beside them once,
@@ -408,6 +485,8 @@ def export_demo(out_dir) -> list:
     # path. Only write_html materialises it, and this uses its own page template,
     # so copy the runtime from the installed package once for all pages.
     _copy_plotly_runtime(out)
+    if base_url:
+        _copy_social_card(out)
 
     written = []
     for scenario in SCENARIOS:
@@ -415,7 +494,7 @@ def export_demo(out_dir) -> list:
         try:
             view = build_view(store, window_s=float("inf"), now=meta.now)
             page = out / f"{scenario.replace('_', '-')}.html"
-            page.write_text(_page_html(scenario, view, meta, pal),
+            page.write_text(_page_html(scenario, view, meta, pal, base_url),
                             encoding="utf-8")
             written.append(page)
         finally:
@@ -432,11 +511,16 @@ def export_demo(out_dir) -> list:
         f"<p>{_CAPTIONS[s]}</p></a>"
         for s, slug, label in _NAV
     )
+    index_og = _og_html(
+        base_url, "index.html",
+        "Atri Sangam — GPS/PNT integrity monitor — demo", _short(_LEDE),
+    )
     index = out / "index.html"
     index.write_text(f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Atri Sangam — GPS/PNT integrity monitor — demo</title>
+{index_og}
 <style>{_stylesheet(pal, branded=True)}</style>
 </head><body>
 <div class="wrap front">
@@ -444,10 +528,7 @@ def export_demo(out_dir) -> list:
   <p class="eyebrow">Fixed-site GNSS integrity monitoring</p>
   <h1>Atri Sangam — <span class="grad">the assembly that notices
       when the sky goes dark</span></h1>
-  <p class="lede">A GPS receiver cannot audit itself. This monitor cross-checks
-     it against references that do not come from the sky — network time,
-     cryptographically signed time, radio time, the drift of the local clock —
-     and watches for the moment they stop agreeing.</p>
+  <p class="lede">{_LEDE}</p>
 
   <h2>Four replays</h2>
   <p class="lede">A healthy site, and the three shapes an attack takes.</p>
@@ -479,7 +560,11 @@ def main(argv=None) -> int:
         description="Render the dashboard demo to standalone HTML.",
     )
     parser.add_argument("--out", required=True, help="output directory")
+    parser.add_argument(
+        "--base-url", default=None,
+        help="site origin (e.g. https://mambakkam.net); enables Open Graph tags",
+    )
     args = parser.parse_args(argv)
-    for path in export_demo(args.out):
+    for path in export_demo(args.out, args.base_url):
         print(path)
     return 0
