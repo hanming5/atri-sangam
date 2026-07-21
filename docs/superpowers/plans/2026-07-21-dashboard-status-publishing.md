@@ -234,8 +234,21 @@ and add these four signatures inside `class Store(Protocol):`, after `def channe
 
 - [ ] **Step 6: Run the new tests and the protocol test**
 
-Run: `PYTHONPATH=src python3 -m pytest tests/test_status_records.py tests/test_store_protocol.py -v`
-Expected: `test_status_records.py` all PASS. `test_sqlite_store_satisfies_store_protocol` **FAILS** — `SqliteStore` does not yet implement the four new methods, and `Store` is `@runtime_checkable`, so `isinstance` now checks for them. Task 2 fixes it.
+Run: `PYTHONPATH=src python3 -m pytest tests/test_status_records.py -v`
+Expected: all 5 PASS.
+
+Then run the whole suite: `PYTHONPATH=src python3 -m pytest -q`
+
+Expected: **exactly three failures**, all the same root cause — `Store` is
+`@runtime_checkable`, so widening the protocol makes `isinstance` check for the
+four new methods, which neither backend implements yet:
+
+- `tests/test_store_protocol.py::test_sqlite_store_satisfies_store_protocol`
+- `tests/test_store_factory.py::test_sqlite_kind_builds_sqlite_store`
+- `tests/test_timescale_store.py::test_timescale_store_satisfies_protocol`
+
+Task 2 clears the first two, Task 3 the third. Any *other* failure is a real
+problem — stop and investigate.
 
 - [ ] **Step 7: Commit**
 

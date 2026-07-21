@@ -13,7 +13,7 @@ from __future__ import annotations
 from types import TracebackType
 from typing import Protocol, runtime_checkable
 
-from ..models import Alarm, Sample
+from ..models import Alarm, ChannelStatusRecord, ChannelThresholds, Sample
 
 
 @runtime_checkable
@@ -29,6 +29,14 @@ class Store(Protocol):
     def alarms(self, since: float | None = None) -> list[Alarm]: ...
 
     def channels(self) -> list[str]: ...
+
+    def set_channel_status(self, record: ChannelStatusRecord) -> None: ...
+
+    def channel_statuses(self) -> list[ChannelStatusRecord]: ...
+
+    def set_channel_thresholds(self, record: ChannelThresholds) -> None: ...
+
+    def channel_thresholds(self) -> list[ChannelThresholds]: ...
 
     def close(self) -> None: ...
 

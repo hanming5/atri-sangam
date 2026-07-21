@@ -76,3 +76,72 @@ class Alarm:
     value: float
     threshold: float
     message: str
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelStatusRecord:
+    """Published health of one channel, as the daemon last saw it.
+
+    The engine computes this in memory; the daemon publishes it so a separate
+    viewer process reads the monitor's own verdict rather than re-deriving one.
+
+    Attributes:
+        channel: Channel name.
+        status: OK / ALARM / STALE.
+        last_value: Value of the most recent sample, or None if none yet.
+        last_timestamp: Timestamp of the most recent sample, or None.
+        sample_count: Samples ingested on this channel.
+        alarm_count: Alarms raised on this channel.
+        updated_timestamp: When this record was published.
+
+    Raises:
+        ValueError: If either count is negative.
+    """
+
+    channel: str
+    status: ChannelStatus
+    last_value: float | None
+    last_timestamp: float | None
+    sample_count: int
+    alarm_count: int
+    updated_timestamp: float
+
+    def __post_init__(self) -> None:
+        if self.sample_count < 0:
+            raise ValueError(f"sample_count must be >= 0, got {self.sample_count!r}")
+        if self.alarm_count < 0:
+            raise ValueError(f"alarm_count must be >= 0, got {self.alarm_count!r}")
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelThresholds:
+    """The detector settings the daemon actually applied to one channel.
+
+    Published so a viewer draws the bands that are enforced rather than
+    defaults it assumed. ``step_target`` is carried because the step rule is
+    ``abs(value - target) > threshold`` and the target is not always zero.
+
+    Raises:
+        ValueError: If ``step_threshold``, ``cusum_h`` or ``max_sample_age_s``
+            is non-positive, or ``cusum_k`` is negative.
+    """
+
+    channel: str
+    step_threshold: float
+    step_target: float
+    cusum_k: float
+    cusum_h: float
+    cusum_target: float
+    max_sample_age_s: float
+
+    def __post_init__(self) -> None:
+        if self.step_threshold <= 0:
+            raise ValueError(f"step_threshold must be > 0, got {self.step_threshold!r}")
+        if self.cusum_k < 0:
+            raise ValueError(f"cusum_k must be >= 0, got {self.cusum_k!r}")
+        if self.cusum_h <= 0:
+            raise ValueError(f"cusum_h must be > 0, got {self.cusum_h!r}")
+        if self.max_sample_age_s <= 0:
+            raise ValueError(
+                f"max_sample_age_s must be > 0, got {self.max_sample_age_s!r}"
+            )

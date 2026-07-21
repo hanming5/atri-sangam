@@ -108,5 +108,14 @@ class StorageError(AtriSangamError):
     """The time-series store could not read or write."""
 
 
+class StoreSchemaError(StorageError):
+    """The store's schema predates a feature the reader needs.
+
+    Raised by viewers (the dashboard) opening a database written by an older
+    daemon, so the operator gets an actionable message instead of a silently
+    degraded display.
+    """
+
+
 class SimulationError(AtriSangamError):
     """A simulator scenario was configured inconsistently."""
