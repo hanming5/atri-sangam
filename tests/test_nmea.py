@@ -132,3 +132,26 @@ class TestLatLonRange:
         assert nmea._parse_latlon("17930.0000", "E") == pytest.approx(179.5)
         with pytest.raises(NmeaParseError):
             nmea._parse_latlon("17930.0000", "N")
+
+
+class TestSentenceLengthCap:
+    """The checksum scan is bounded — the parser's one untrusted surface."""
+
+    def test_over_long_sentence_is_rejected(self):
+        # Valid framing and a real checksum, but longer than NMEA 0183 allows.
+        sentence = wrap("GPRMC," + "0" * (nmea.MAX_SENTENCE_LEN + 50))
+        with pytest.raises(NmeaParseError, match="too long"):
+            nmea.validate_sentence(sentence)
+
+    def test_a_sentence_at_the_limit_is_accepted(self):
+        # Land exactly on the limit: '$' + payload + '*' + 2 checksum chars.
+        payload = "GPRMC" + "0" * (nmea.MAX_SENTENCE_LEN - 1 - 5 - 3)
+        sentence = wrap(payload)
+        assert len(sentence) == nmea.MAX_SENTENCE_LEN
+        assert nmea.validate_sentence(sentence) == payload
+
+    def test_a_stream_with_no_terminator_is_rejected_not_scanned(self):
+        # No '*XX' at all, and very long: refused on length, without XOR-ing
+        # the whole thing first.
+        with pytest.raises(NmeaParseError, match="too long"):
+            nmea.validate_sentence("$" + "A" * 100_000)

@@ -15,6 +15,11 @@ from datetime import datetime, timezone
 
 from ..exceptions import NmeaChecksumError, NmeaParseError
 
+# NMEA 0183 caps a sentence at 82 characters including the leading '$' and the
+# trailing CRLF. Bounding here keeps the checksum XOR proportional to a fixed
+# maximum rather than to whatever a transport hands us.
+MAX_SENTENCE_LEN = 82
+
 
 def compute_checksum(payload: str) -> str:
     """XOR checksum of an NMEA payload (text between ``$`` and ``*``).
@@ -45,6 +50,12 @@ def validate_sentence(sentence: str) -> str:
         NmeaChecksumError: If the checksum does not match the payload.
     """
     s = sentence.strip()
+    # Length first: an over-long input is refused without being scanned.
+    if len(s) > MAX_SENTENCE_LEN:
+        raise NmeaParseError(
+            f"sentence too long: {len(s)} chars exceeds the NMEA 0183 maximum "
+            f"of {MAX_SENTENCE_LEN}: {s[:30]!r}..."
+        )
     if not s.startswith("$"):
         raise NmeaParseError(f"sentence does not start with '$': {s[:20]!r}")
     star = s.rfind("*")
