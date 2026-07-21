@@ -158,7 +158,10 @@ class TestMessageCodec:
 
     def test_out_of_bounds_offset_raises(self):
         # 2 fields, offset points past the values blob.
-        data = struct.pack("<I", 2) + struct.pack("<I", 999) + b"AAAA" + b"BBBB" + b"\x00\x00\x00\x00"
+        data = (
+            struct.pack("<I", 2) + struct.pack("<I", 999)
+            + b"AAAA" + b"BBBB" + b"\x00\x00\x00\x00"
+        )
         with pytest.raises(RoughtimeError):
             parse_message(data)
 

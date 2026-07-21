@@ -36,7 +36,10 @@ def build(engine=None, *, ntp_collector=None, roughtime_collector=None,
         ntp_collector=ntp_collector,
         roughtime_collector=roughtime_collector,
         publisher=publisher,
-        config=RunnerConfig(ntp_poll_s=0.01, roughtime_poll_s=0.01, staleness_check_s=0.01, join_timeout_s=1.0),
+        config=RunnerConfig(
+            ntp_poll_s=0.01, roughtime_poll_s=0.01,
+            staleness_check_s=0.01, join_timeout_s=1.0,
+        ),
         time_func=time_func or (lambda: 1000.0),
     )
     return engine, mon
@@ -355,7 +358,10 @@ class TestWwvbCli:
         from atri_sangam.runner.cli import build_args, build_monitor
 
         mon, store = build_monitor(build_args(
-            ["--source", "sim", "--scenario", "clean", "--lat", "51.5", "--lon", "0.0", "--db", ":memory:"]
+            [
+                "--source", "sim", "--scenario", "clean",
+                "--lat", "51.5", "--lon", "0.0", "--db", ":memory:",
+            ]
         ))
         assert mon._wwvb is None
         store.close()
@@ -469,7 +475,9 @@ class TestMonitorStopDoesNotHangOnWwvbClose:
         started = time.monotonic()
         mon.stop()
         elapsed = time.monotonic() - started
-        assert elapsed < 5.0, f"stop() took {elapsed}s — Monitor.stop() must not call the WWVB close()"
+        assert elapsed < 5.0, (
+            f"stop() took {elapsed}s — Monitor.stop() must not call the WWVB close()"
+        )
 
 
 class TestRoughtimeIngestion:
