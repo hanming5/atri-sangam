@@ -219,11 +219,19 @@ atri-sangam-dashboard --db live.db --name <SITE>                       # views
 ```
 
 The dashboard shows the daemon's **own** verdict and settings, not its own
-re-derivation: the `ok`/`alarm`/`stale` pill per channel is the state the engine
-computed, and each residual strip's threshold band is read from the thresholds
-the daemon actually applied — centred on that channel's target, which is not
-always zero (C/N₀ spread targets 6 dB-Hz). `--window-s` bounds how much history
-is read and plotted, 900 s by default.
+re-derivation. The headline is a single number — how long since GPS last agreed
+with the assembly of independent references — above a plot of GPS against the
+**consensus band** those references span. A healthy site draws a hairline; a
+spoof fans it open, or pushes GPS outside it. With no independent reference
+configured the plot says so rather than drawing GPS alone.
+
+Below, one strip per channel on a shared time axis and a shared crosshair,
+grouped so no plot carries two units. Each carries the threshold band the daemon
+actually enforced, centred on that channel's target, which is not always zero
+(C/N₀ spread targets 6 dB-Hz). A channel that has gone silent has its gap
+shaded, and alarm markers are shaped by the detector that fired, so the three
+layers never rely on colour. `--window-s` bounds how much history is read and
+plotted, 900 s by default.
 
 A channel's pill returns to green once it has been quiet for `alarm_clear_s` —
 `alarm` means *alarmed recently*, not *alarmed ever*, so the display tracks the

@@ -122,3 +122,52 @@ same clock; the window is otherwise meaningless.
 - **GIVEN** a channel that alarmed and has since returned to `ok`
 - **WHEN** its published record is read
 - **THEN** the cumulative alarm count is unchanged and non-zero
+
+### Requirement: The dashboard shows agreement, not just values
+
+The dashboard SHALL present GPS against a consensus band derived from the
+independent time references, so that disagreement is visible as geometry rather
+than inferred by comparing separate plots. The band SHALL be computed by step
+interpolation, each reference contributing its most recent value at or before
+each instant, and contributing nothing before its first sample. Channels SHALL
+be grouped so that no single plot carries two units. A channel reporting `stale`
+SHALL have its silent span shaded, since absence cannot be shown by drawing a
+line. Alarm markers SHALL be distinguishable by shape, so the three detector
+layers do not rely on colour. Status SHALL never be carried by colour alone.
+
+Agreement between GPS and the band SHALL be judged within a tolerance taken from
+the GPS channel's own published step threshold. A site with one independent
+reference produces a zero-width band, which no measurement can sit exactly on, so
+an untolerated test would report permanent disagreement on the common
+deployment. Where no independent reference is present, the dashboard SHALL say
+so rather than drawing GPS alone, which would read as a verdict.
+
+#### Scenario: Agreeing references draw a hairline band
+
+- **GIVEN** two independent time references reporting the same offset
+- **WHEN** the consensus envelope is computed
+- **THEN** the band has zero width at that instant
+
+#### Scenario: A diverging reference fans the band open
+
+- **GIVEN** two references that agree and then diverge
+- **WHEN** the consensus envelope is computed
+- **THEN** the band widens by the amount of the disagreement
+
+#### Scenario: A sparse reference still bounds the band
+
+- **GIVEN** a reference sampled once and another sampled repeatedly afterwards
+- **WHEN** the consensus envelope is computed
+- **THEN** the sparse reference bounds the band at every later instant
+
+#### Scenario: A single reference still permits agreement
+
+- **GIVEN** a zero-width band from one independent reference
+- **WHEN** GPS reads within its own step threshold of that band
+- **THEN** the reading counts as agreement
+
+#### Scenario: A stale channel's silence is shaded
+
+- **GIVEN** a channel reporting `stale` with a known last sample
+- **WHEN** its strip is drawn
+- **THEN** the span from that sample to the window edge is shaded
