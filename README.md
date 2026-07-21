@@ -297,7 +297,9 @@ open-source neighbors (chrony, Lady Heather): see
 
 ## Changelog
 
-Release history is in [CHANGELOG.md](CHANGELOG.md). Current: **v0.1.0**.
+Release history is in [CHANGELOG.md](CHANGELOG.md), which is the source of
+truth for the current version — `pyproject.toml` carries the authoritative
+number.
 
 ## License
 
