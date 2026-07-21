@@ -79,3 +79,46 @@ silently dropping evidence.
 - **GIVEN** an engine with an attached store
 - **WHEN** a scenario is ingested
 - **THEN** the store contains one row per ingested sample and per alarm
+
+### Requirement: Channel alarm state clears after a quiet window
+
+A channel's health SHALL report `alarm` only while an alarm is recent, never
+because one occurred at any point in the past. Recency SHALL be measured on the
+sample clock: a channel reports `alarm` while its newest sample is within
+`alarm_clear_s` of its newest alarm, and `ok` thereafter. `stale` SHALL continue
+to take precedence over `alarm`, because a silent channel produces no samples
+with which to advance its own window. The cumulative alarm count SHALL be
+retained and published as context, and SHALL NOT determine status.
+
+Sample timestamps and the value passed to staleness checking SHALL come from the
+same clock; the window is otherwise meaningless.
+
+#### Scenario: A recovered channel returns to OK
+
+- **GIVEN** a channel that raised an alarm
+- **WHEN** it produces a clean sample more than `alarm_clear_s` after that alarm
+- **THEN** its status is `ok`
+
+#### Scenario: A recently alarmed channel stays alarmed
+
+- **GIVEN** a channel that raised an alarm
+- **WHEN** it produces a clean sample within `alarm_clear_s` of that alarm
+- **THEN** its status is `alarm`
+
+#### Scenario: A further alarm restarts the window
+
+- **GIVEN** a channel that alarmed and then alarmed again later
+- **WHEN** a clean sample arrives within `alarm_clear_s` of the second alarm
+- **THEN** its status is `alarm`
+
+#### Scenario: Silence outranks a recent alarm
+
+- **GIVEN** a channel that alarmed and then went silent past `max_sample_age_s`
+- **WHEN** its status is read
+- **THEN** its status is `stale`
+
+#### Scenario: The alarm count survives a clear
+
+- **GIVEN** a channel that alarmed and has since returned to `ok`
+- **WHEN** its published record is read
+- **THEN** the cumulative alarm count is unchanged and non-zero

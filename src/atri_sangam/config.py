@@ -100,16 +100,32 @@ class StepConfig:
 
 @dataclass(frozen=True, slots=True)
 class DetectorConfig:
-    """Per-channel detector bundle (step + CUSUM + staleness)."""
+    """Per-channel detector bundle (step + CUSUM + staleness).
+
+    Attributes:
+        step: Instantaneous-jump detector settings.
+        cusum: Slow-walk detector settings.
+        max_sample_age_s: Silence beyond this raises a staleness alarm.
+        alarm_clear_s: How long after its newest alarm a channel keeps
+            reporting ALARM. Measured on the sample clock: the channel returns
+            to OK once its newest sample is more than this far past its newest
+            alarm. Set above the channel's own observation cadence so it cannot
+            clear between two consecutive observations of itself.
+    """
 
     step: StepConfig
     cusum: CusumConfig
     max_sample_age_s: float = 10.0
+    alarm_clear_s: float = 300.0
 
     def __post_init__(self) -> None:
         if self.max_sample_age_s <= 0:
             raise ThresholdConfigError(
                 f"max_sample_age_s must be > 0, got {self.max_sample_age_s!r}"
+            )
+        if self.alarm_clear_s <= 0:
+            raise ThresholdConfigError(
+                f"alarm_clear_s must be > 0, got {self.alarm_clear_s!r}"
             )
 
 
@@ -125,42 +141,51 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
             models.CH_GPS_TIME: DetectorConfig(
                 step=StepConfig(threshold=0.5),          # 0.5 s jump
                 cusum=CusumConfig(k=0.02, h=0.5),        # catches ~ms/s walks
+                alarm_clear_s=60.0,                      # ~1 Hz: 60 clean samples
             ),
             models.CH_GPS_POSITION: DetectorConfig(
                 step=StepConfig(threshold=15.0),         # 15 m excursion
                 cusum=CusumConfig(k=5.0, h=50.0),
+                alarm_clear_s=60.0,                      # ~1 Hz
             ),
             models.CH_NTP_TIME: DetectorConfig(
                 step=StepConfig(threshold=0.25),
                 cusum=CusumConfig(k=0.01, h=0.3),
+                alarm_clear_s=300.0,                     # 64s poll default
             ),
             models.CH_NTP_SPREAD: DetectorConfig(
                 step=StepConfig(threshold=0.5),          # servers disagreeing by > 0.5s
                 cusum=CusumConfig(k=0.05, h=0.5),
                 max_sample_age_s=200.0,                  # ~3 missed polls at the 64s default
+                alarm_clear_s=300.0,                     # 64s poll
             ),
             models.CH_HOLDOVER: DetectorConfig(
                 step=StepConfig(threshold=0.1),
                 cusum=CusumConfig(k=0.005, h=0.1),
+                alarm_clear_s=60.0,                      # derived per GPS fix
             ),
             models.CH_SOLAR: DetectorConfig(
                 step=StepConfig(threshold=2.0),          # degrees
                 cusum=CusumConfig(k=0.2, h=2.0),
+                alarm_clear_s=300.0,                     # predictor cadence
             ),
             models.CH_WWVB_TIME: DetectorConfig(
                 step=StepConfig(threshold=1.0),          # coarse ~1 s radio time
                 cusum=CusumConfig(k=0.05, h=1.0),
                 max_sample_age_s=150.0,                  # one frame/minute; tolerate ~2 misses
+                alarm_clear_s=600.0,                     # one frame/minute
             ),
             models.CH_ROUGHTIME_TIME: DetectorConfig(
                 step=StepConfig(threshold=0.25),         # ms-class network time
                 cusum=CusumConfig(k=0.01, h=0.3),
                 max_sample_age_s=900.0,                  # ~3 missed polls at the 300s default
+                alarm_clear_s=1800.0,                    # must span several 300s polls
             ),
             models.CH_ROUGHTIME_SPREAD: DetectorConfig(
                 step=StepConfig(threshold=0.5),          # servers disagreeing by > 0.5s
                 cusum=CusumConfig(k=0.05, h=0.5),
                 max_sample_age_s=900.0,
+                alarm_clear_s=1800.0,                    # 300s poll
             ),
             models.CH_ROUGHTIME_VERIFY_FAIL: DetectorConfig(
                 # A count, not a residual: target 0 with a sub-1 threshold means
@@ -168,6 +193,7 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
                 step=StepConfig(threshold=0.5, target=0.0),
                 cusum=CusumConfig(k=0.5, h=1.0, target=0.0),
                 max_sample_age_s=900.0,
+                alarm_clear_s=1800.0,                    # 300s poll
             ),
         }
     )
@@ -185,6 +211,7 @@ CN0_DETECTOR = DetectorConfig(
     step=StepConfig(threshold=3.0, target=6.0),
     cusum=CusumConfig(k=0.5, h=4.0, target=6.0),
     max_sample_age_s=10.0,
+    alarm_clear_s=60.0,                                  # per GSV cycle, ~1 Hz
 )
 
 
@@ -192,6 +219,7 @@ CN0_DETECTOR = DetectorConfig(
 FALLBACK_DETECTOR = DetectorConfig(
     step=StepConfig(threshold=1.0),
     cusum=CusumConfig(k=0.05, h=1.0),
+    alarm_clear_s=300.0,                                 # unknown cadence; middle ground
 )
 
 
