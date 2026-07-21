@@ -27,6 +27,7 @@ Spec: ``openspec/specs/roughtime-time/spec.md``.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Callable, Sequence
 
@@ -84,7 +85,7 @@ class MultiRoughtimeCollector:
 
     Raises:
         ConfigError: Fewer than two clients, ``min_agreement`` outside
-            ``[2, len(clients)]``, or ``max_radius_s`` not positive.
+            ``[2, len(clients)]``, or ``max_radius_s`` not finite and positive.
     """
 
     channel = CH_ROUGHTIME_TIME
@@ -105,8 +106,8 @@ class MultiRoughtimeCollector:
         agree = n // 2 + 1 if min_agreement is None else min_agreement
         if not 2 <= agree <= n:
             raise ConfigError(f"min_agreement must be in [2, {n}], got {agree}")
-        if max_radius_s <= 0:
-            raise ConfigError(f"max_radius_s must be positive, got {max_radius_s}")
+        if not math.isfinite(max_radius_s) or max_radius_s <= 0:
+            raise ConfigError(f"max_radius_s must be a finite positive number, got {max_radius_s}")
         self._clients = list(clients)
         self._min = agree
         self._max_radius_s = max_radius_s

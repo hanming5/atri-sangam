@@ -65,11 +65,10 @@ class TestConfigValidation:
         with pytest.raises(ConfigError):
             MultiRoughtimeCollector([FakeClient(), FakeClient()], min_agreement=3)
 
-    def test_nonpositive_max_radius_rejected(self):
+    @pytest.mark.parametrize("invalid_radius", [0.0, -1.0, float("nan"), float("inf")])
+    def test_nonpositive_max_radius_rejected(self, invalid_radius):
         with pytest.raises(ConfigError):
-            MultiRoughtimeCollector([FakeClient(), FakeClient()], max_radius_s=0.0)
-        with pytest.raises(ConfigError):
-            MultiRoughtimeCollector([FakeClient(), FakeClient()], max_radius_s=-1.0)
+            MultiRoughtimeCollector([FakeClient(), FakeClient()], max_radius_s=invalid_radius)
 
 
 class TestConsensus:
@@ -169,14 +168,16 @@ class TestRadiusBound:
 
     def test_radius_at_the_boundary_is_accepted(self):
         # The bound is exclusive (> not >=): a radius exactly at the limit
-        # must still contribute its interval.
+        # must still contribute its interval. This test requires ALL three
+        # clients via min_agreement=3, so that dropping the boundary server
+        # would leave only two servers, failing the quorum requirement.
         clients = [
             FakeClient(offset_s=0.0),
             FakeClient(offset_s=0.0),
             FakeClient(offset_s=0.0, radius_s=10.0),
         ]
         samples = _by_channel(
-            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+            MultiRoughtimeCollector(clients, min_agreement=3, time_func=lambda: 500.0).collect()
         )
         assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=0.02)
 
