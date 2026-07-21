@@ -245,6 +245,11 @@ class RoughtimeClient:
         self._verify = verify
         self._nonce = nonce_func or (lambda: os.urandom(32))
 
+    @property
+    def server(self) -> str:
+        """The configured server hostname, for logging which server misbehaved."""
+        return self._server
+
     def query(self) -> RoughtimeResult:
         """Perform one Roughtime exchange and return the verified timestamp.
 

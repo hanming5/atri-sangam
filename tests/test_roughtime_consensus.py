@@ -17,12 +17,22 @@ from atri_sangam.models import (
 class FakeClient:
     """Returns a canned result, or raises a canned exception."""
 
-    def __init__(self, *, offset_s=0.0, radius_s=0.1, rtt_s=0.02, at=1000.0, raises=None):
+    def __init__(
+        self,
+        *,
+        offset_s=0.0,
+        radius_s=0.1,
+        rtt_s=0.02,
+        at=1000.0,
+        raises=None,
+        server="fake-server",
+    ):
         self._raises = raises
         self._at = at
         self._offset = offset_s
         self._radius = radius_s
         self._rtt = rtt_s
+        self.server = server
 
     def query(self):
         if self._raises is not None:
@@ -54,6 +64,12 @@ class TestConfigValidation:
     def test_quorum_above_client_count_rejected(self):
         with pytest.raises(ConfigError):
             MultiRoughtimeCollector([FakeClient(), FakeClient()], min_agreement=3)
+
+    def test_nonpositive_max_radius_rejected(self):
+        with pytest.raises(ConfigError):
+            MultiRoughtimeCollector([FakeClient(), FakeClient()], max_radius_s=0.0)
+        with pytest.raises(ConfigError):
+            MultiRoughtimeCollector([FakeClient(), FakeClient()], max_radius_s=-1.0)
 
 
 class TestConsensus:
@@ -163,3 +179,44 @@ class TestRadiusBound:
             MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
         )
         assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=0.02)
+
+    def test_permitted_radius_can_still_bridge_documents_residual(self):
+        # DOCUMENTS A KNOWN RESIDUAL WEAKNESS -- this is NOT desired behavior.
+        #
+        # MAX_RADIUS_S mitigates the false-quorum attack; it does not close
+        # it. `half = radius_s + rtt / 2.0` has two terms and the cap bounds
+        # only the signed one. A radius that stays *under* the cap can still
+        # be wide enough to bridge two honest clusters that genuinely
+        # disagree:
+        #   honest A, offset 0.0, radius 0.1  -> [-0.11, 0.11]
+        #   honest B, offset 3.0, radius 0.1  -> [ 2.89, 3.11]  (a real 3s
+        #       disagreement that must fail the round on its own)
+        #   liar,     offset 0.0, radius 9.9  -> [-9.91, 9.91]  (under the
+        #       10.0 cap, yet it overlaps both A and B)
+        # All three pairings reach the default quorum of 2, so marzullo
+        # finds an agreeing region and collect() returns a confident
+        # consensus instead of raising. The attack is priced, not
+        # prevented -- raising the cost of lying does not make lying
+        # impossible.
+        #
+        # What makes this survivable: the liar's own centre (0.0) is still
+        # in `offsets`, so `roughtime_consensus_spread` is computed against
+        # the *other* client centres too. Here it comes out at 3.0 -- the
+        # distance from consensus to honest B -- which is far above the
+        # documented 0.5 alarm threshold. The monitor reports a wrong
+        # offset, but it does so beside a loud disagreement alarm rather
+        # than going silent.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.1),
+            FakeClient(offset_s=3.0, radius_s=0.1),
+            FakeClient(offset_s=0.0, radius_s=9.9),
+        ]
+        samples = _by_channel(
+            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+        )
+        # Today's actual behavior: it returns, it does not raise.
+        assert CH_ROUGHTIME_TIME in samples
+        # And the residual is survivable, not silent: the spread channel
+        # screams far past its 0.5 alarm threshold.
+        assert samples[CH_ROUGHTIME_SPREAD].value == pytest.approx(3.0, abs=0.2)
+        assert samples[CH_ROUGHTIME_SPREAD].value > 0.5
