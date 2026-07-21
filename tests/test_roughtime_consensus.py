@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from atri_sangam.collectors.roughtime import RoughtimeResult
+from atri_sangam.config import MonitorConfig, SiteConfig
 from atri_sangam.collectors.roughtime_consensus import MultiRoughtimeCollector
 from atri_sangam.exceptions import (
     CollectorTimeout,
@@ -236,6 +237,60 @@ class TestRadiusBound:
         # screams far past its 0.5 alarm threshold.
         assert samples[CH_ROUGHTIME_SPREAD].value == pytest.approx(3.0, abs=0.2)
         assert samples[CH_ROUGHTIME_SPREAD].value > 0.5
+
+    def test_sub_threshold_bridge_produces_a_silent_false_consensus(self):
+        # DOCUMENTS A KNOWN, UNDETECTED RESIDUAL -- this is NOT desired
+        # behavior, and NOT a regression to fix here.
+        #
+        # The sibling test above shows the residual is "loud, not silent"
+        # when the bridged disagreement happens to land past the spread
+        # channel's alarm threshold. That framing is incomplete: nothing
+        # requires a bridged disagreement to be that large. A stealthy
+        # attacker would deliberately choose a *narrow* bridge -- one that
+        # both produces a wrong consensus and stays under the alarm
+        # threshold, so the false consensus is genuinely silent:
+        #   honest A, offset 0.00, radius 0.10  -> [-0.10, 0.10]
+        #   honest B, offset 0.30, radius 0.10  -> [ 0.20, 0.40]  (a real
+        #       0.3s disagreement -- without the liar this correctly FAILS
+        #       the round, see the assertion below)
+        #   liar,     offset 0.15, radius 0.27  -> [-0.12, 0.42]  (~37x
+        #       under the 10.0 cap -- indistinguishable from an ordinary
+        #       slow server, no unusual radius needed)
+        # All three pairings overlap, so quorum 2 is reached and collect()
+        # returns a confident, wrong offset. Unlike the >3s bridge above,
+        # the resulting spread sample stays *below* the configured alarm
+        # threshold: no alarm accompanies the wrong answer.
+        clients = [
+            FakeClient(offset_s=0.00, radius_s=0.10),
+            FakeClient(offset_s=0.30, radius_s=0.10),
+            FakeClient(offset_s=0.15, radius_s=0.27),
+        ]
+        samples = _by_channel(
+            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+        )
+
+        # Sanity check: without the liar, the two honest servers genuinely
+        # disagree and the round correctly fails on its own.
+        with pytest.raises(RoughtimeConsensusError):
+            MultiRoughtimeCollector(clients[:2], time_func=lambda: 500.0).collect()
+
+        # Today's actual behavior: it returns a confident, wrong offset.
+        assert CH_ROUGHTIME_TIME in samples
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.30, abs=0.02)
+
+        # The residual here IS silent: the spread sample tracks below the
+        # real, configured alarm threshold rather than a hardcoded number,
+        # so this test tracks the actual alarm boundary if it ever moves.
+        threshold = (
+            MonitorConfig(
+                site=SiteConfig(
+                    name="site", latitude_deg=0.0, longitude_deg=0.0, altitude_m=0.0
+                )
+            )
+            .detector_for(CH_ROUGHTIME_SPREAD)
+            .step.threshold
+        )
+        assert samples[CH_ROUGHTIME_SPREAD].value < threshold
 
 
 class TestVerificationFailures:

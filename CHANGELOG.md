@@ -22,9 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `max_radius_s` (default 10 s) to raise the cost of one malicious server
   manufacturing a false quorum out of an unbounded uncertainty claim — **this
   is a mitigation, not a closure**: a radius that stays under the cap can still
-  bridge two honest, genuinely-disagreeing servers, and when it does the
-  liar's own centre still drives `roughtime_consensus_spread` past its alarm
-  threshold, so the false consensus is loud rather than silent. Single-server
+  bridge two honest, genuinely-disagreeing servers. The liar's own centre still
+  feeds `roughtime_consensus_spread`, so the false consensus is loud rather
+  than silent *if* the bridged disagreement exceeds the spread channel's alarm
+  threshold — a narrower bridge (e.g. honest servers 0.3 s apart) produces a
+  confident, wrong offset with no alarm at all. Single-server
   deployments are unaffected.
 
 ### Fixed
@@ -36,7 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   10 s staleness limit from the runtime fallback while `--ntp-poll-s` defaults
   to 64 s — producing the same false "outage or jamming" alarm every poll
   cycle for any site running multi-NTP consensus, live since v0.1.0. Now has
-  an explicit detector with a 200 s limit (about three missed polls).
+  an explicit detector with a 200 s limit (about three missed polls). This
+  also tightens alarm sensitivity on the channel: the fallback detector's
+  `step.threshold=1.0` and `cusum h=1.0` become `step.threshold=0.5` and
+  `cusum h=0.5` — a 2x increase in sensitivity, matching the Roughtime
+  spread channel's defaults. Existing multi-NTP deployments will see
+  `ntp_consensus_spread` alarm on disagreements half as large as before.
 - A socket-level failure in the Roughtime client was raised as `RoughtimeError`,
   indistinguishable from a forged signature. Socket failures now raise
   `RoughtimeTransportError` (a subclass, so existing callers are unaffected), so

@@ -23,3 +23,17 @@ class TestStaleness:
         # Not the runtime fallback: the fallback's staleness limit is far too
         # tight for a 64s poll.
         assert CONFIG.detector_for(CH_NTP_SPREAD) is not FALLBACK_DETECTOR
+
+
+class TestSensitivity:
+    def test_ntp_spread_detector_is_twice_as_sensitive_as_the_fallback(self):
+        # Pins the alarm-sensitivity change introduced alongside the
+        # staleness fix: giving ntp_consensus_spread an explicit detector
+        # entry also tightened its step threshold and CUSUM h from the
+        # fallback's 1.0 to 0.5 (matching roughtime_consensus_spread). That
+        # change is intentional (see CHANGELOG.md), but it is a real
+        # behavior change for every existing multi-NTP deployment, so pin
+        # it here to catch any future silent drift.
+        det = CONFIG.detector_for(CH_NTP_SPREAD)
+        assert det.step.threshold == 0.5
+        assert det.cusum.h == 0.5

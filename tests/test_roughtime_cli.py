@@ -6,8 +6,6 @@ import base64
 
 import pytest
 
-pytest.importorskip("cryptography")
-
 from atri_sangam.collectors.roughtime import RoughtimeCollector
 from atri_sangam.collectors.roughtime_consensus import MultiRoughtimeCollector
 from atri_sangam.exceptions import ConfigError
@@ -16,9 +14,16 @@ from atri_sangam.runner.cli import _build_roughtime_collector
 KEY_A = base64.b64encode(b"\x01" * 32).decode()
 KEY_B = base64.b64encode(b"\x02" * 32).decode()
 
+# A stub verifier: these tests exercise dispatch, pairing, validation, and
+# host/port parsing, none of which need real Ed25519 verification. Passing
+# a stub keeps this whole module's tests running in CI, which installs only
+# [dev] and [dashboard] -- not [roughtime] -- so `cryptography` is normally
+# unavailable here.
+_STUB_VERIFY = lambda *_: True  # noqa: E731
 
-def _build(servers, keys, *, port=2002, min_agreement=None):
-    return _build_roughtime_collector(servers, keys, port, min_agreement)
+
+def _build(servers, keys, *, port=2002, min_agreement=None, verify=_STUB_VERIFY):
+    return _build_roughtime_collector(servers, keys, port, min_agreement, verify=verify)
 
 
 class TestDispatch:

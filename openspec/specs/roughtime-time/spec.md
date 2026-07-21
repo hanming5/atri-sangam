@@ -151,11 +151,14 @@ configurable per instance; a non-finite or non-positive value SHALL raise
 `ConfigError`). This bounds — but does not eliminate — a single malicious
 server's ability to widen its interval enough to overlap every honest server
 and manufacture a quorum that should not exist: a radius that stays under the
-bound can still bridge two honest servers that genuinely disagree. When it
-does, the liar's own centre still contributes to `roughtime_consensus_spread`,
-so the false consensus is accompanied by a spread alarm rather than silence.
+bound can still bridge two honest servers that genuinely disagree. The
+liar's own centre still contributes to `roughtime_consensus_spread`, so the
+false consensus is accompanied by a spread alarm rather than silence *only
+when the bridged disagreement exceeds the spread channel's alarm threshold*.
+For a bridged disagreement below that threshold, the false consensus is
+silent: no alarm accompanies the wrong offset.
 
-#### Scenario: A permitted radius still bridges two disagreeing honest servers
+#### Scenario: A permitted radius still bridges two disagreeing honest servers past the alarm threshold
 
 - **GIVEN** two honest servers disagreeing by several seconds and a third
   server whose radius is under `max_radius_s` but wide enough to pairwise
@@ -164,6 +167,16 @@ so the false consensus is accompanied by a spread alarm rather than silence.
 - **THEN** `collect()` returns a confident — and wrong — consensus offset, but
   `roughtime_consensus_spread` is far past its alarm threshold, so the false
   consensus is not silent
+
+#### Scenario: A permitted radius bridges two disagreeing honest servers below the alarm threshold
+
+- **GIVEN** two honest servers disagreeing by less than the spread channel's
+  alarm threshold and a third server whose radius is under `max_radius_s`
+  but wide enough to pairwise overlap both
+- **WHEN** a consensus round runs at quorum 2
+- **THEN** `collect()` returns a confident — and wrong — consensus offset, and
+  `roughtime_consensus_spread` stays below its alarm threshold, so the false
+  consensus is silent
 
 ### Requirement: Single-server configuration remains supported
 

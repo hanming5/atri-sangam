@@ -112,10 +112,10 @@ Per round, each client is classified:
 | --- | --- |
 | `CollectorTimeout` / `RoughtimeTransportError` | drop from the round, log WARNING |
 | `RoughtimeError` — bad signature, nonce absent from the Merkle tree, midpoint outside the cert window | drop from the round, log **ERROR**, increment `verify_failures` |
+| verified | contribute an interval per §3 |
 
 Order matters: `RoughtimeTransportError` is caught before its `RoughtimeError`
 base, so an outage never reaches the verification counter.
-| verified | contribute an interval per §3 |
 
 The WARNING/ERROR split is the point: an unreachable server is noise, but a
 response that fails verification is evidence that something between the monitor
@@ -138,7 +138,42 @@ failed verification is exactly when the count matters most. The offset and
 spread samples are not emitted; the engine's staleness detection covers the gap
 rather than inventing a number.
 
-### 6. Channels and detectors
+### 6. RADI bound against a false-quorum attack
+
+A server's signed RADI radius, fed through §3's interval construction, is
+otherwise unbounded: nothing described so far stops a single malicious
+server from signing an implausibly wide radius — large enough to overlap
+every other configured server, however far apart they truly are — and
+manufacturing a quorum that should not exist.
+
+`MultiRoughtimeCollector` therefore rejects (drops, logs at WARNING) any
+response whose signed `radius_s` exceeds `max_radius_s`: a finite positive
+number, default `DEFAULT_MAX_RADIUS_S = 10.0` seconds, configurable per
+instance via the constructor argument of the same name. A non-finite or
+non-positive value raises `ConfigError` at construction.
+
+This is a mitigation, not a closure, and the residual it leaves is a
+deliberately accepted one. `half = radius_s + rtt / 2.0` has two terms and
+the bound covers only the signed one, so a radius that stays *under* the
+cap can still be wide enough to bridge two honest servers that genuinely
+disagree, producing a confident, wrong consensus offset instead of the
+`RoughtimeConsensusError` a round without the liar would correctly raise.
+Whether that false consensus is detectable depends entirely on the size of
+the bridged disagreement relative to the `roughtime_consensus_spread` alarm
+threshold (§7 below): a bridge of several seconds still drives the spread
+sample past its alarm, so the wrong answer is loud; a narrower bridge — well
+within what an ordinary slow or noisy server could look like, and requiring
+no unusual radius at all — produces the same wrong answer with no alarm.
+Raising the cost of the attack does not make it impossible, and closing the
+sub-threshold case is out of scope for this change. See
+`tests/test_roughtime_consensus.py`
+(`test_permitted_radius_can_still_bridge_documents_residual` for the
+alarming case, `test_sub_threshold_bridge_produces_a_silent_false_consensus`
+for the silent one) and the "RADI bound mitigates, but does not close, a
+false-quorum attack" requirement in
+`openspec/specs/roughtime-time/spec.md`.
+
+### 7. Channels and detectors
 
 Two new constants in `models.py`:
 
@@ -164,10 +199,10 @@ while `--roughtime-poll-s` defaults to `300.0`. The staleness sweep fires at
 120 s, resets when the next sample lands at 300 s, and fires again — a false
 "outage or jamming" alarm on every poll cycle, indefinitely. Roughtime is opt-in
 and recent, so no deployment has hit it. Raising the limit to 900 s tolerates
-about two missed polls at the default cadence, matching how `CH_WWVB_TIME` sets
-150 s against its one-frame-per-minute rate.
+about three missed polls at the default cadence (900 / 300 = 3), matching how
+`CH_WWVB_TIME` sets 150 s against its one-frame-per-minute rate.
 
-### 7. CLI and runner wiring
+### 8. CLI and runner wiring
 
 `--roughtime-server` and `--roughtime-pubkey` both become `action="append"`.
 The Nth server takes the Nth key. `--roughtime-server` accepts `HOST[:PORT]`, so
@@ -197,7 +232,7 @@ verification.
 `Monitor._roughtime_step` gains the `isinstance(result, list)` handling that
 `_ntp_step` already has, so both collector shapes ingest through one path.
 
-### 8. Single-server path
+### 9. Single-server path
 
 `RoughtimeCollector` keeps its behavior with one correction: it computes the
 offset against the *exchange midpoint* `(t0 + t1) / 2` rather than the clock read
@@ -237,8 +272,11 @@ Entirely offline; no sockets and no network.
   does not alarm across one 300 s poll gap.
 - **Monitor** — a list-returning Roughtime collector ingests every sample.
 
-Tests needing real Ed25519 use `pytest.importorskip("cryptography")`: CI does not
-install the `[roughtime]` extra.
+CI installs only `[dev]` and `[dashboard]`, not `[roughtime]`, so `cryptography`
+is normally unavailable there. `_build_roughtime_collector` takes an optional
+`verify` parameter for exactly this reason: CLI tests pass a stub verifier and
+run in CI rather than skipping as a module; only a test that genuinely needs
+real Ed25519 verification uses a narrowly-scoped `pytest.importorskip("cryptography")`.
 
 ## Spec updates
 

@@ -218,6 +218,7 @@ def _build_roughtime_collector(
     pubkeys: list[str] | None,
     default_port: int,
     min_agreement: int | None,
+    verify=None,
 ):
     """Pick the Roughtime collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
 
@@ -227,10 +228,22 @@ def _build_roughtime_collector(
     [roughtime] extra, so a misconfigured trust anchor cannot silently disable
     verification.
 
+    Args:
+        verify: The Ed25519 verifier callable to use. If ``None`` (the
+            production default), it is resolved via ``default_verify()``,
+            which imports ``cryptography`` and raises ``ConfigError`` itself
+            if the ``[roughtime]`` extra is missing. Tests can pass a stub
+            verifier to exercise this function without ``cryptography``
+            installed. Resolution (when ``verify`` is ``None``) still happens
+            before any client is constructed, preserving today's fail-fast
+            behavior — a bad/missing extra cannot be masked by a per-server
+            error.
+
     Raises:
         ConfigError: Mismatched server/key counts; a non-base64 or non-32-byte
-            key; an unparseable port; an invalid quorum; or the [roughtime]
-            extra (Ed25519 verifier) is unavailable.
+            key; an unparseable port; an invalid quorum; or (when ``verify``
+            is not supplied) the [roughtime] extra (Ed25519 verifier) is
+            unavailable.
     """
     servers = servers or []
     pubkeys = pubkeys or []
@@ -242,11 +255,12 @@ def _build_roughtime_collector(
             f"--roughtime-pubkey given {len(pubkeys)} time(s); each server "
             f"needs its own key, in the same order"
         )
-    # Resolve the Ed25519 verifier now so a missing [roughtime] extra fails at
-    # startup, not on the first poll. default_verify() raises ConfigError itself.
-    from ..collectors.roughtime_ed25519 import default_verify
+    if verify is None:
+        # Resolve the Ed25519 verifier now so a missing [roughtime] extra fails at
+        # startup, not on the first poll. default_verify() raises ConfigError itself.
+        from ..collectors.roughtime_ed25519 import default_verify
 
-    verify = default_verify()
+        verify = default_verify()
     clients = []
     for entry, pubkey_b64 in zip(servers, pubkeys):
         host, port = _split_host_port(entry, default_port)
