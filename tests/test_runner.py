@@ -468,3 +468,57 @@ class TestMonitorStopDoesNotHangOnWwvbClose:
         mon.stop()
         elapsed = time.monotonic() - started
         assert elapsed < 5.0, f"stop() took {elapsed}s — Monitor.stop() must not call the WWVB close()"
+
+
+class TestRoughtimeIngestion:
+    """`_roughtime_step` must handle both collector shapes.
+
+    The consensus collector returns a ``list[Sample]``; the single-server one
+    returns a bare ``Sample`` (covered by TestRoughtimeRunner already). A
+    failed consensus round can still carry integrity evidence — chiefly a
+    verify-failure count — on ``RoughtimeConsensusError.samples``, and that
+    evidence must be persisted rather than only logged.
+    """
+
+    def test_list_returning_collector_ingests_every_sample(self):
+        from atri_sangam.models import (
+            CH_ROUGHTIME_SPREAD,
+            CH_ROUGHTIME_TIME,
+            CH_ROUGHTIME_VERIFY_FAIL,
+        )
+
+        store = SqliteStore(":memory:")
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE), store=store)
+        collector = _StubCollector(
+            [
+                Sample(CH_ROUGHTIME_TIME, 100.0, 0.01),
+                Sample(CH_ROUGHTIME_SPREAD, 100.0, 0.002),
+                Sample(CH_ROUGHTIME_VERIFY_FAIL, 100.0, 0.0),
+            ]
+        )
+        _, mon = build(engine=engine, roughtime_collector=collector)
+
+        mon._roughtime_step()
+
+        assert set(store.channels()) == {
+            CH_ROUGHTIME_TIME, CH_ROUGHTIME_SPREAD, CH_ROUGHTIME_VERIFY_FAIL,
+        }
+
+    def test_failed_round_still_persists_its_evidence(self):
+        from atri_sangam.exceptions import RoughtimeConsensusError
+        from atri_sangam.models import CH_ROUGHTIME_VERIFY_FAIL
+
+        store = SqliteStore(":memory:")
+        engine = DiscrepancyEngine(MonitorConfig(site=SITE), store=store)
+        collector = _FailingCollector(
+            RoughtimeConsensusError(
+                "all servers forged",
+                samples=(Sample(CH_ROUGHTIME_VERIFY_FAIL, 100.0, 3.0),),
+            )
+        )
+        _, mon = build(engine=engine, roughtime_collector=collector)
+
+        mon._roughtime_step()  # must not raise
+
+        assert store.channels() == [CH_ROUGHTIME_VERIFY_FAIL]
+        assert store.samples(CH_ROUGHTIME_VERIFY_FAIL)[0].value == 3.0
