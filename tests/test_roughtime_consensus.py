@@ -6,7 +6,13 @@ import pytest
 
 from atri_sangam.collectors.roughtime import RoughtimeResult
 from atri_sangam.collectors.roughtime_consensus import MultiRoughtimeCollector
-from atri_sangam.exceptions import ConfigError, RoughtimeConsensusError
+from atri_sangam.exceptions import (
+    CollectorTimeout,
+    ConfigError,
+    RoughtimeConsensusError,
+    RoughtimeError,
+    RoughtimeTransportError,
+)
 from atri_sangam.models import (
     CH_ROUGHTIME_SPREAD,
     CH_ROUGHTIME_TIME,
@@ -102,8 +108,17 @@ class TestConsensus:
 
     def test_no_overlapping_region_raises(self):
         clients = [FakeClient(offset_s=0.0), FakeClient(offset_s=50.0), FakeClient(offset_s=99.0)]
-        with pytest.raises(RoughtimeConsensusError):
+        with pytest.raises(RoughtimeConsensusError) as exc_info:
             MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+
+        # This is the no-quorum raise site (all three servers verified, but
+        # no region satisfies min_agreement) -- distinct from the too-few-
+        # verified raise site. It is the field-realistic failure: reachable,
+        # signed, genuinely disagreeing servers -- exactly the spoofing
+        # signature this channel exists to catch. It must still surrender
+        # its verification-failure evidence.
+        evidence = _by_channel(exc_info.value.samples)
+        assert evidence[CH_ROUGHTIME_VERIFY_FAIL].value == 0.0
 
 
 class TestIntervalConstruction:
@@ -221,3 +236,75 @@ class TestRadiusBound:
         # screams far past its 0.5 alarm threshold.
         assert samples[CH_ROUGHTIME_SPREAD].value == pytest.approx(3.0, abs=0.2)
         assert samples[CH_ROUGHTIME_SPREAD].value > 0.5
+
+
+class TestVerificationFailures:
+    def test_failure_counted_while_majority_still_agrees(self):
+        clients = [
+            FakeClient(offset_s=0.10),
+            FakeClient(offset_s=0.10),
+            FakeClient(raises=RoughtimeError("response signature invalid")),
+        ]
+        samples = _by_channel(
+            MultiRoughtimeCollector(clients, min_agreement=2, time_func=lambda: 500.0).collect()
+        )
+
+        assert samples[CH_ROUGHTIME_VERIFY_FAIL].value == 1.0
+        # One bad trust anchor must not take the channel down.
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.10, abs=0.02)
+
+    def test_failure_logged_at_error(self, caplog):
+        import logging
+
+        clients = [
+            FakeClient(offset_s=0.10),
+            FakeClient(offset_s=0.10),
+            FakeClient(raises=RoughtimeError("nonce not present in the Merkle tree")),
+        ]
+        with caplog.at_level(logging.ERROR):
+            MultiRoughtimeCollector(clients, min_agreement=2, time_func=lambda: 500.0).collect()
+
+        assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+    def test_evidence_emitted_even_when_the_round_fails(self):
+        # Every server forged: no consensus is possible, but the count of
+        # verification failures is precisely what must be persisted.
+        clients = [
+            FakeClient(raises=RoughtimeError("response signature invalid")),
+            FakeClient(raises=RoughtimeError("response signature invalid")),
+        ]
+        with pytest.raises(RoughtimeConsensusError) as exc_info:
+            MultiRoughtimeCollector(clients, time_func=lambda: 500.0).collect()
+
+        evidence = _by_channel(exc_info.value.samples)
+        assert evidence[CH_ROUGHTIME_VERIFY_FAIL].value == 2.0
+        assert evidence[CH_ROUGHTIME_VERIFY_FAIL].timestamp == 500.0
+
+
+class TestTransportIsNotAVerificationFailure:
+    @pytest.mark.parametrize(
+        "exc",
+        [
+            RoughtimeTransportError("network is unreachable"),
+            CollectorTimeout("timed out after 2.0s"),
+        ],
+    )
+    def test_unreachable_server_leaves_the_counter_at_zero(self, exc, caplog):
+        import logging
+
+        # RoughtimeTransportError subclasses RoughtimeError, so a handler
+        # ordering slip here would alarm on every ordinary outage.
+        clients = [FakeClient(offset_s=0.10), FakeClient(offset_s=0.10), FakeClient(raises=exc)]
+        with caplog.at_level(logging.WARNING):
+            samples = _by_channel(
+                MultiRoughtimeCollector(clients, min_agreement=2, time_func=lambda: 500.0).collect()
+            )
+
+        assert samples[CH_ROUGHTIME_VERIFY_FAIL].value == 0.0
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.10, abs=0.02)
+        # An ordinary transport outage must never be logged as an ERROR --
+        # that severity is reserved for cryptographic verification failure.
+        # caplog is set to WARNING-and-above so this assertion has teeth:
+        # the drop itself is expected to log at WARNING, just not ERROR.
+        assert any(r.levelno == logging.WARNING for r in caplog.records)
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
