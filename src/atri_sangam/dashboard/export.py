@@ -16,10 +16,11 @@ from dataclasses import dataclass
 from ..compare import _honest_ntp
 from ..config import MonitorConfig
 from ..demo import DEMO_SITE, run_scenario
-from ..models import CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
+from ..models import CH_GPS_TIME, CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
 from ..runner.publisher import StatusPublisher
+from .app import _STATUS_ROLE
 from ..storage.store import SqliteStore
-from .docs_registry import TERMS
+from .docs_registry import DETECTOR_DOCS, TERMS, doc_for
 
 SCENARIOS = ("clean", "time_walk", "position_jump", "dropout")
 
@@ -185,14 +186,65 @@ def _stylesheet(pal, branded: bool = False) -> str:
 """
 
 
-def _page_html(scenario: str, view, store: SqliteStore, meta: DemoMeta, pal) -> str:
-    """One standalone page: banner, hero, pills, figure, caption, nav."""
-    from .figures import worst_status
+_INTROS = {
+    "clean": "This is what a healthy fixed site looks like. Every reference "
+             "agrees, so the consensus band stays a hairline and GPS sits "
+             "inside it. Nothing here alarms — which is the point: a monitor "
+             "that cries wolf on a good day is worse than none.",
+    "time_walk": "A slow time spoof. GPS is dragged away a few milliseconds "
+                 "per second — gently enough that no single reading looks "
+                 "wrong. Watch the gap open between the GPS trace and the "
+                 "consensus band, and note which detector catches it: the "
+                 "step threshold never trips, but CUSUM accumulates the "
+                 "drift until it does.",
+    "position_jump": "A crude spoof. The reported position leaps away from "
+                     "the surveyed antenna, which cannot physically move. The "
+                     "step detector fires on the first bad fix, and the time "
+                     "channels stay clean — telling you the attack is on "
+                     "position, not on the clock.",
+    "dropout": "An outage. The receiver goes silent, and silence is the one "
+               "thing a line chart cannot show by drawing a line — so the gap "
+               "is shaded instead. Jamming looks exactly like this, which is "
+               "why absence is treated as an anomaly in its own right rather "
+               "than as missing data.",
+}
+
+
+def _panel_html(channel: str) -> str:
+    """The variable / source / description / formula block for one chart."""
+    doc = doc_for(channel)
+    return (
+        '<div class="panel"><dl>'
+        f"<dt>Variable</dt><dd><code>{doc.variable}</code></dd>"
+        f"<dt>Source</dt><dd>{doc.source}</dd>"
+        f"<dt>Description</dt><dd>{doc.description}</dd>"
+        f'<dt>Formula</dt><dd class="formula">{doc.formula}</dd>'
+        "</dl></div>"
+    )
+
+
+def _detectors_html() -> str:
+    """The three detector rules, stated once per page."""
+    rows = "".join(
+        f"<tr><td><strong>{name}</strong></td>"
+        f'<td class="mono">{rule}</td><td class="mono">{src}</td></tr>'
+        for name, rule, src in DETECTOR_DOCS
+    )
+    return (
+        "<h2>How every channel is judged</h2>"
+        '<p class="lede">The same three detectors run on every channel above. '
+        "Thresholds are per channel and are the ones the daemon actually "
+        "applied — the dotted bands on each chart are drawn from them.</p>"
+        "<table><thead><tr><th>Detector</th><th>Rule</th><th>Source</th></tr>"
+        f"</thead><tbody>{rows}</tbody></table>"
+    )
+
+
+def _page_html(scenario: str, view, meta: DemoMeta, pal) -> str:
+    """One standalone page: banner, intro, hero, pills, figure, panels, nav."""
+    from .figures import last_agreement, worst_status
 
     statuses = view.statuses
-    agreed_at = None
-    from .figures import last_agreement
-
     agreed_at = last_agreement(view.gps, view.envelope, view.tolerance)
     worst = worst_status(statuses)
     agreement = (
@@ -204,41 +256,56 @@ def _page_html(scenario: str, view, store: SqliteStore, meta: DemoMeta, pal) -> 
         f"{s.status.value.upper()}</span>"
         for s in statuses
     )
-    nav = " · ".join(f'<a href="{slug}.html">{label}</a>' for _s, slug, label in _NAV)
+    nav = "".join(
+        f'<a class="{"here" if name == scenario else ""}" href="{slug}.html">'
+        f"{label}</a>"
+        for name, slug, label in _NAV
+    )
+    ordered = [CH_GPS_TIME] + [
+        s.channel for s in statuses if s.channel != CH_GPS_TIME
+    ]
+    panels = "".join(
+        f"<h3><code>{channel}</code></h3>{_panel_html(channel)}"
+        for channel in ordered
+    )
     body = view.figure.to_html(
         include_plotlyjs="directory", full_html=False,
         config={"displaylogo": False}, div_id=f"chart-{scenario}",
     )
+    title = scenario.replace("_", " ")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atri Sangam — {scenario.replace('_', ' ')} — demo</title>
-<style>
- body{{background:{pal.page};color:{pal.ink};font-family:system-ui,sans-serif;
-       margin:0;padding:1.5rem;max-width:1200px}}
- a{{color:{pal.series[0]}}}
- .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
-          padding:.6rem .9rem;margin-bottom:1rem;color:{pal.muted}}}
- .hero{{font-size:2.2rem;font-weight:700;margin:.4rem 0}}
- .sub{{color:{pal.muted}}}
- .pill{{display:inline-block;padding:.3rem .7rem;border-radius:.5rem;
-        margin:.2rem .3rem .2rem 0;font-weight:600;font-size:.85rem;color:#0b0b0b}}
- .ok{{background:{pal.status['good']};color:#fff}}
- .alarm{{background:{pal.status['critical']};color:#fff}}
- .stale{{background:{pal.status['warning']}}}
- nav{{margin:1rem 0}}
-</style></head><body>
-<p class="banner">{_BANNER}</p>
-<h1>Atri Sangam — {scenario.replace('_', ' ')}</h1>
-<nav>{nav} · <a href="{_ABOUT}">About Atri Sangam</a></nav>
-<div class="hero">{worst.upper()}</div>
-<p class="sub">{agreement}</p>
-<div>{pills}</div>
-<p class="sub">{_CAPTIONS[scenario]}</p>
-{body}
+<title>Atri Sangam — {title} — demo</title>
+<style>{_stylesheet(pal)}</style>
+</head><body>
+<div class="wrap">
+  <p class="banner">{_BANNER}</p>
+  <nav class="scenarios">{nav}<a href="index.html">Index</a></nav>
+  <h1>{title}</h1>
+  <p class="lede">{_INTROS[scenario]}</p>
+
+  <div class="hero-status" style="color:{pal.status[_STATUS_ROLE[worst]]}">
+    {worst.upper()}</div>
+  <p class="sub">{agreement}</p>
+  <div class="pills">{pills}</div>
+
+  {body}
+
+  <h2>What each chart shows</h2>
+  <p class="lede">Every formula below is the one the code runs, with its
+     source location. Thresholds are not repeated here — they come from the
+     daemon's own published settings.</p>
+  {panels}
+
+  {_detectors_html()}
+
+  <footer><a href="{_ABOUT}">About Atri Sangam</a> ·
+    <a href="index.html">All four replays</a> · source code is private
+  </footer>
+</div>
 </body></html>
 """
-
 
 
 def _copy_plotly_runtime(out) -> None:
@@ -294,7 +361,7 @@ def export_demo(out_dir) -> list:
         try:
             view = build_view(store, window_s=float("inf"), now=meta.now)
             page = out / f"{scenario.replace('_', '-')}.html"
-            page.write_text(_page_html(scenario, view, store, meta, pal),
+            page.write_text(_page_html(scenario, view, meta, pal),
                             encoding="utf-8")
             written.append(page)
         finally:
