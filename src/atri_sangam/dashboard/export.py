@@ -98,6 +98,92 @@ _BANNER = (
 _ABOUT = "https://mambakkam.net/work/atri-sangam"
 
 
+
+def _stylesheet(pal, branded: bool = False) -> str:
+    """CSS shared by every demo page.
+
+    Borrows the site's own measure and type scale from ``/mentible`` — a 64rem
+    wrap, clamped headings — so the demo sits in the same visual family. The
+    gradient accent is gated behind ``branded`` and used only on the index: the
+    dashboard design rejects decoration that competes with the charts, and the
+    scenario pages are where the charts live.
+
+    Args:
+        pal: A :class:`~atri_sangam.dashboard.palette.Palette`.
+        branded: Include the front-door treatment.
+
+    Returns:
+        The contents of a ``<style>`` element.
+    """
+    base = f"""
+ *,*::before,*::after{{box-sizing:border-box}}
+ body{{background:{pal.page};color:{pal.ink};margin:0;
+       font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+       line-height:1.6;-webkit-font-smoothing:antialiased}}
+ .wrap{{max-width:64rem;margin:0 auto;padding:0 1.25rem}}
+ a{{color:{pal.series[0]};text-decoration:none}}
+ a:hover{{text-decoration:underline}}
+ h1{{font-size:clamp(2rem,5vw,3rem);line-height:1.1;letter-spacing:-0.02em;
+     font-weight:700;margin:0 0 .3rem}}
+ h2{{font-size:clamp(1.3rem,2.6vw,1.7rem);letter-spacing:-0.01em;
+     font-weight:600;margin:2.5rem 0 .6rem}}
+ h3{{font-size:1rem;font-weight:600;margin:1.8rem 0 .4rem}}
+ p{{margin:.6rem 0}}
+ .lede{{font-size:1.05rem;color:{pal.muted};max-width:46rem}}
+ .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
+          padding:.7rem 1rem;margin:0 0 1.5rem;color:{pal.muted};
+          font-size:.92rem;border-radius:0 .4rem .4rem 0}}
+ nav.scenarios{{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0 1.5rem}}
+ nav.scenarios a{{background:{pal.surface};padding:.4rem .8rem;
+                  border-radius:.4rem;font-size:.9rem}}
+ nav.scenarios a.here{{background:{pal.series[0]};color:#fff}}
+ .hero-status{{font-size:2.4rem;font-weight:700;line-height:1.1}}
+ .sub{{color:{pal.muted}}}
+ .pills{{display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0}}
+ .pill{{padding:.3rem .7rem;border-radius:.5rem;font-weight:600;
+        font-size:.82rem;color:#0b0b0b}}
+ .ok{{background:{pal.status['good']};color:#fff}}
+ .alarm{{background:{pal.status['critical']};color:#fff}}
+ .stale{{background:{pal.status['warning']}}}
+ table{{border-collapse:collapse;width:100%;margin:1rem 0;font-size:.93rem}}
+ th,td{{text-align:left;padding:.55rem .7rem;
+        border-bottom:1px solid {pal.grid};vertical-align:top}}
+ th{{color:{pal.muted};font-weight:600;font-size:.82rem;
+     text-transform:uppercase;letter-spacing:.04em}}
+ code,.mono{{font-family:ui-monospace,"SF Mono",Menlo,monospace;font-size:.88em}}
+ .panel{{background:{pal.surface};border:1px solid {pal.grid};
+         border-radius:.5rem;padding:.9rem 1.1rem;margin:.2rem 0 2rem}}
+ .panel dl{{display:grid;grid-template-columns:7.5rem 1fr;gap:.45rem .9rem;
+            margin:0}}
+ .panel dt{{color:{pal.muted};font-size:.78rem;text-transform:uppercase;
+            letter-spacing:.04em;font-weight:600;padding-top:.15rem}}
+ .panel dd{{margin:0}}
+ .panel .formula{{font-family:ui-monospace,"SF Mono",Menlo,monospace;
+                  font-size:.85rem;color:{pal.series[2]};word-break:break-word}}
+ footer{{margin:3rem 0 2rem;padding-top:1.2rem;
+         border-top:1px solid {pal.grid};color:{pal.muted};font-size:.9rem}}
+ @media (max-width:36rem){{.panel dl{{grid-template-columns:1fr;gap:.15rem}}
+   .panel dt{{margin-top:.5rem}}}}
+"""
+    if not branded:
+        return base
+    return base + f"""
+ .front{{padding:3.5rem 0 1rem}}
+ .eyebrow{{text-transform:uppercase;letter-spacing:.14em;font-size:.78rem;
+           color:{pal.muted};margin:0 0 .5rem}}
+ .grad{{background:linear-gradient(100deg,{pal.series[0]},{pal.series[2]} 55%,
+        {pal.status['warning']});-webkit-background-clip:text;
+        background-clip:text;color:transparent}}
+ .cards{{display:grid;gap:.9rem;grid-template-columns:repeat(auto-fit,
+         minmax(15rem,1fr));margin:1.5rem 0}}
+ .card{{background:{pal.surface};border:1px solid {pal.grid};
+        border-radius:.6rem;padding:1.1rem;display:block}}
+ .card:hover{{border-color:{pal.series[0]};text-decoration:none}}
+ .card h3{{margin:0 0 .35rem;font-size:1.02rem;color:{pal.ink}}}
+ .card p{{margin:0;color:{pal.muted};font-size:.9rem}}
+"""
+
+
 def _page_html(scenario: str, view, store: SqliteStore, meta: DemoMeta, pal) -> str:
     """One standalone page: banner, hero, pills, figure, caption, nav."""
     from .figures import worst_status
