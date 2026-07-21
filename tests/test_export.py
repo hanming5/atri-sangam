@@ -158,3 +158,29 @@ class TestExportDemo:
             "until the final sample"
         )
         store.close()
+
+
+class TestIndexPage:
+    def test_it_carries_the_terms_table(self, tmp_path):
+        from atri_sangam.dashboard.docs_registry import TERMS
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        for term, _expansion, _meaning in TERMS:
+            assert term in page, f"{term} missing from the index"
+
+    def test_it_links_every_scenario(self, tmp_path):
+        from atri_sangam.dashboard.export import SCENARIOS, export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        for scenario in SCENARIOS:
+            assert f'{scenario.replace("_", "-")}.html' in page
+
+    def test_the_replay_banner_comes_before_the_content(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "index.html").read_text(encoding="utf-8")
+        assert page.index("recorded replay") < page.index("<h1")

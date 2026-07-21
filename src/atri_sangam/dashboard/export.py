@@ -19,6 +19,7 @@ from ..demo import DEMO_SITE, run_scenario
 from ..models import CH_NTP_TIME, CH_ROUGHTIME_TIME, Sample
 from ..runner.publisher import StatusPublisher
 from ..storage.store import SqliteStore
+from .docs_registry import TERMS
 
 SCENARIOS = ("clean", "time_walk", "position_jump", "dropout")
 
@@ -299,26 +300,48 @@ def export_demo(out_dir) -> list:
         finally:
             store.close()
 
-    links = "".join(
-        f'<li><a href="{slug}.html">{label}</a> — {_CAPTIONS[s]}</li>'
+    terms_rows = "".join(
+        f"<tr><td><strong>{term}</strong></td><td>{expansion}</td>"
+        f"<td>{meaning}</td></tr>"
+        for term, expansion, meaning in TERMS
+    )
+    cards = "".join(
+        f'<a class="card" href="{slug}.html"><h3>{label}</h3>'
+        f"<p>{_CAPTIONS[s]}</p></a>"
         for s, slug, label in _NAV
     )
     index = out / "index.html"
     index.write_text(f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atri Sangam — demo</title>
-<style>body{{background:{pal.page};color:{pal.ink};
- font-family:system-ui,sans-serif;margin:0;padding:1.5rem;max-width:900px}}
- a{{color:{pal.series[0]}}} li{{margin:.6rem 0}}
- .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
-  padding:.6rem .9rem;margin-bottom:1rem;color:{pal.muted}}}</style>
+<title>Atri Sangam — GPS/PNT integrity monitor — demo</title>
+<style>{_stylesheet(pal, branded=True)}</style>
 </head><body>
-<p class="banner">{_BANNER}</p>
-<h1>Atri Sangam — GPS/PNT integrity monitor</h1>
-<p>Four replays: a healthy site, and the three shapes an attack takes.</p>
-<ul>{links}</ul>
-<p><a href="{_ABOUT}">About Atri Sangam</a></p>
+<div class="wrap front">
+  <p class="banner">{_BANNER}</p>
+  <p class="eyebrow">Fixed-site GNSS integrity monitoring</p>
+  <h1>Atri Sangam — <span class="grad">the assembly that notices
+      when the sky goes dark</span></h1>
+  <p class="lede">A GPS receiver cannot audit itself. This monitor cross-checks
+     it against references that do not come from the sky — network time,
+     cryptographically signed time, radio time, the drift of the local clock —
+     and watches for the moment they stop agreeing.</p>
+
+  <h2>Four replays</h2>
+  <p class="lede">A healthy site, and the three shapes an attack takes.</p>
+  <div class="cards">{cards}</div>
+
+  <h2>Terms used on these pages</h2>
+  <table>
+    <thead><tr><th>Term</th><th>Stands for</th><th>What it means here</th></tr>
+    </thead>
+    <tbody>{terms_rows}</tbody>
+  </table>
+
+  <footer>
+    <a href="{_ABOUT}">About Atri Sangam</a> · source code is private
+  </footer>
+</div>
 </body></html>
 """, encoding="utf-8")
     written.append(index)
