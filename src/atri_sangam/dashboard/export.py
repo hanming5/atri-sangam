@@ -100,6 +100,52 @@ _BANNER = (
 
 _ABOUT = "https://mambakkam.net/work/atri-sangam"
 
+_LEDE = (
+    "A GPS receiver cannot audit itself. This monitor cross-checks it against "
+    "references that do not come from the sky — network time, "
+    "cryptographically signed time, radio time, the drift of the local clock — "
+    "and watches for the moment they stop agreeing."
+)
+
+
+def _short(text: str, limit: int = 200) -> str:
+    """Trim ``text`` to ``limit`` characters, preferring a sentence boundary.
+
+    The page intros run 300-400 characters and ``og:description`` truncates
+    near 200 in most clients. Deriving the short form mechanically keeps one
+    source of truth: a second, hand-written set of blurbs would drift from the
+    visible prose, which is the failure ``docs_registry`` exists to prevent.
+
+    Args:
+        text: The full paragraph.
+        limit: Maximum length of the result.
+
+    Returns:
+        Whole sentences while they fit and fill at least half the budget;
+        otherwise a word-boundary cut ending in an ellipsis.
+    """
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+
+    kept = ""
+    for piece in text.split(". "):
+        candidate = piece if not kept else f"{kept} {piece}"
+        if not candidate.endswith("."):
+            candidate += "."
+        if len(candidate) > limit:
+            break
+        kept = candidate
+
+    # A short opener followed by a very long sentence would otherwise strand a
+    # fraction of the budget. The index lede is exactly that shape: sentence
+    # preference alone yields 35 of 200 characters, which reads as a headline
+    # where a description belongs.
+    if len(kept) >= limit // 2:
+        return kept
+
+    cut = text[: limit - 1].rsplit(" ", 1)[0]
+    return f"{cut}…"
 
 
 def _stylesheet(pal, branded: bool = False) -> str:
