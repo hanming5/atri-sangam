@@ -5,10 +5,13 @@
 Provide a cryptographically-authenticated, GPS- and network-MITM-independent
 time reference. A single configured server produces `roughtime_time_offset`
 samples (verified server midpoint minus the local exchange midpoint, seconds).
-Two or more servers turn the channel into a Byzantine-tolerant consensus that
-a minority of lying or compromised servers cannot skew, exposing inter-server
-disagreement as `roughtime_consensus_spread` and cryptographic-verification
-failures as `roughtime_verify_failures`.
+Two or more servers turn the channel into a consensus that out-votes a
+minority of lying or compromised servers whose claimed uncertainty is
+implausible. A server signing a large-but-permitted uncertainty can still skew
+the result — see the RADI bound mitigates, but does not close, a false-quorum
+attack requirement below. The consensus exposes inter-server disagreement as
+`roughtime_consensus_spread` and cryptographic-verification failures as
+`roughtime_verify_failures`.
 
 ## Requirements
 
@@ -127,9 +130,10 @@ noise, not evidence of an attack.
 The system SHALL raise `RoughtimeConsensusError` when fewer than the quorum of
 servers verify, or when the verified responders fail to agree, and SHALL NOT
 emit an offset or spread sample in that case — channel silence is handled by
-staleness detection. The exception SHALL carry the `roughtime_verify_failures`
-sample the round still produced, so evidence of why the round failed is
-persisted rather than only logged.
+staleness detection. Unlike NTP, which has no verification-failure channel,
+Roughtime still carries the `roughtime_verify_failures` sample the round
+produced, so evidence of why the round failed is persisted rather than only
+logged.
 
 #### Scenario: A fully-forged round emits only evidence
 

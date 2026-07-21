@@ -155,7 +155,7 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
             models.CH_ROUGHTIME_TIME: DetectorConfig(
                 step=StepConfig(threshold=0.25),         # ms-class network time
                 cusum=CusumConfig(k=0.01, h=0.3),
-                max_sample_age_s=900.0,                  # ~2 missed polls at the 300s default
+                max_sample_age_s=900.0,                  # ~3 missed polls at the 300s default
             ),
             models.CH_ROUGHTIME_SPREAD: DetectorConfig(
                 step=StepConfig(threshold=0.5),          # servers disagreeing by > 0.5s
