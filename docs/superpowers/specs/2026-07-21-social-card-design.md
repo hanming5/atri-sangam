@@ -119,9 +119,19 @@ content:
   `#3987e5` / `#d95926` / `#199e70`, alarm dot `status["critical"]` `#d03b3b`.
   That palette was produced by the validator; re-picking values by eye here
   would silently opt out of it.
-- **The trace is real data.** `build_demo_store("position_jump", seed=7)` is
-  seeded, so it is reproducible: GPS departs while NTP and Roughtime hold. The
-  card shows the product's actual output, not an illustration of it.
+- **The trace is real data.** `build_demo_store("time_walk", seed=7)` is
+  seeded, so it is reproducible. The card shows the product's actual output,
+  not an illustration of it.
+
+  The scenario is `time_walk`, not `position_jump`. Measured on the real
+  stores: under `position_jump`, `gps_time_offset` is flat at `+0.0000` for all
+  180 samples — that attack is on position, and the time channels stay clean by
+  design, so a time chart of it would be three flat lines saying nothing. Under
+  `time_walk`, `gps_time_offset` climbs `0 → +0.33 s` while `ntp_time_offset`
+  and `roughtime_time_offset` stay inside `±0.0027 s`. On a shared axis the two
+  references read as flat while GPS walks away, which is both the picture in the
+  sketch and the product's actual claim: the sky is checked against references
+  that do not come from it.
 - **Drawn at 2× (2400×1260) and downsampled with LANCZOS**, because Pillow's
   primitives do not antialias. Thin marks are the house style and jagged ones
   would look like a rendering fault.
