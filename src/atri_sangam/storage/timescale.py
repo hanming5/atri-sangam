@@ -14,7 +14,13 @@ from __future__ import annotations
 from types import TracebackType
 
 from ..exceptions import ConfigError, StorageError
-from ..models import Alarm, Sample
+from ..models import (
+    Alarm,
+    ChannelStatus,
+    ChannelStatusRecord,
+    ChannelThresholds,
+    Sample,
+)
 
 # Wrap driver failures as StorageError, never a bare psycopg exception. Resolved
 # to psycopg.Error when the extra is installed; a broad fallback otherwise so
@@ -43,6 +49,18 @@ _SCHEMA = (
     "SELECT create_hypertable('alarms', 'ts', chunk_time_interval => INTERVAL '7 days',"
     " if_not_exists => TRUE)",
     "CREATE INDEX IF NOT EXISTS idx_alarms_ts ON alarms (ts)",
+    # Keyed state, one row per channel — nothing to partition on, so these are
+    # plain tables, not hypertables. They carry epoch seconds as DOUBLE
+    # PRECISION so the round-trip is identical to SQLite's.
+    "CREATE TABLE IF NOT EXISTS channel_status ("
+    " channel TEXT PRIMARY KEY, status TEXT NOT NULL, last_value DOUBLE PRECISION,"
+    " last_ts DOUBLE PRECISION, sample_count INTEGER NOT NULL,"
+    " alarm_count INTEGER NOT NULL, updated_ts DOUBLE PRECISION NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS channel_thresholds ("
+    " channel TEXT PRIMARY KEY, step_threshold DOUBLE PRECISION NOT NULL,"
+    " step_target DOUBLE PRECISION NOT NULL, cusum_k DOUBLE PRECISION NOT NULL,"
+    " cusum_h DOUBLE PRECISION NOT NULL, cusum_target DOUBLE PRECISION NOT NULL,"
+    " max_sample_age_s DOUBLE PRECISION NOT NULL)",
 )
 
 
@@ -136,6 +154,37 @@ class TimescaleStore:
             alarm,
         )
 
+    def set_channel_status(self, record: ChannelStatusRecord) -> None:
+        self._write(
+            "INSERT INTO channel_status (channel, status, last_value, last_ts,"
+            " sample_count, alarm_count, updated_ts)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (channel) DO UPDATE SET status=EXCLUDED.status,"
+            " last_value=EXCLUDED.last_value, last_ts=EXCLUDED.last_ts,"
+            " sample_count=EXCLUDED.sample_count,"
+            " alarm_count=EXCLUDED.alarm_count, updated_ts=EXCLUDED.updated_ts",
+            (record.channel, record.status.value, record.last_value,
+             record.last_timestamp, record.sample_count, record.alarm_count,
+             record.updated_timestamp),
+            record,
+        )
+
+    def set_channel_thresholds(self, record: ChannelThresholds) -> None:
+        self._write(
+            "INSERT INTO channel_thresholds (channel, step_threshold, step_target,"
+            " cusum_k, cusum_h, cusum_target, max_sample_age_s)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (channel) DO UPDATE SET"
+            " step_threshold=EXCLUDED.step_threshold,"
+            " step_target=EXCLUDED.step_target, cusum_k=EXCLUDED.cusum_k,"
+            " cusum_h=EXCLUDED.cusum_h, cusum_target=EXCLUDED.cusum_target,"
+            " max_sample_age_s=EXCLUDED.max_sample_age_s",
+            (record.channel, record.step_threshold, record.step_target,
+             record.cusum_k, record.cusum_h, record.cusum_target,
+             record.max_sample_age_s),
+            record,
+        )
+
     def _write(self, sql: str, params: tuple, obj) -> None:
         try:
             with self._conn.cursor() as cur:
@@ -171,6 +220,39 @@ class TimescaleStore:
             "SELECT DISTINCT channel FROM samples ORDER BY channel", (), "channels"
         )
         return [r[0] for r in rows]
+
+    def channel_statuses(self) -> list[ChannelStatusRecord]:
+        rows = self._read(
+            "SELECT channel, status, last_value, last_ts, sample_count,"
+            " alarm_count, updated_ts FROM channel_status ORDER BY channel",
+            (),
+            "channel status",
+        )
+        return [
+            ChannelStatusRecord(
+                channel=r[0], status=ChannelStatus(r[1]), last_value=r[2],
+                last_timestamp=r[3], sample_count=r[4], alarm_count=r[5],
+                updated_timestamp=r[6],
+            )
+            for r in rows
+        ]
+
+    def channel_thresholds(self) -> list[ChannelThresholds]:
+        rows = self._read(
+            "SELECT channel, step_threshold, step_target, cusum_k, cusum_h,"
+            " cusum_target, max_sample_age_s FROM channel_thresholds"
+            " ORDER BY channel",
+            (),
+            "channel thresholds",
+        )
+        return [
+            ChannelThresholds(
+                channel=r[0], step_threshold=r[1], step_target=r[2],
+                cusum_k=r[3], cusum_h=r[4], cusum_target=r[5],
+                max_sample_age_s=r[6],
+            )
+            for r in rows
+        ]
 
     def _read(self, sql: str, params: tuple, what: str) -> list[tuple]:
         try:

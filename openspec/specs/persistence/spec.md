@@ -77,3 +77,41 @@ on a single lock.
 - **GIVEN** a store opened with `open_readonly`
 - **WHEN** a sample write is attempted
 - **THEN** `StorageError` is raised
+
+### Requirement: Channel status and thresholds are published to viewers
+
+The store SHALL persist, per channel, the monitor's own health verdict (`ok` /
+`alarm` / `stale`, with last value, last timestamp, and sample and alarm counts)
+and the detector settings actually applied (step threshold and target, CUSUM
+slack, decision threshold and target, and maximum sample age), each keyed by
+channel so a write updates rather than appends. Every backend SHALL implement
+these accessors. A viewer reading a database written before this requirement
+SHALL receive `StoreSchemaError` naming the remedy, never a silent fallback.
+
+The step target SHALL be published alongside the step threshold: the step rule
+is `abs(value - target) > threshold` and the target is not always zero, so a
+threshold alone is insufficient to reconstruct the band that was enforced.
+
+#### Scenario: Status is updated, not appended
+
+- **GIVEN** a store holding a published status for a channel
+- **WHEN** a different status is published for that same channel
+- **THEN** one row remains and it carries the new status
+
+#### Scenario: Read-only store refuses published writes
+
+- **GIVEN** a SQLite store opened with `open_readonly`
+- **WHEN** a channel status write is attempted
+- **THEN** `StorageError` is raised
+
+#### Scenario: Older database fails loudly
+
+- **GIVEN** a database written before channel-state publishing
+- **WHEN** a viewer reads channel statuses
+- **THEN** `StoreSchemaError` is raised naming the remedy
+
+#### Scenario: A lazily-registered channel still gets its thresholds
+
+- **GIVEN** a channel with no entry in the configured detector mapping
+- **WHEN** it first appears in the engine's status
+- **THEN** its thresholds are published, resolved as the engine resolved them

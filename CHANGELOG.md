@@ -5,6 +5,49 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **The daemon publishes channel state to the store.** Two new keyed tables,
+  `channel_status` (the engine's own `ok`/`alarm`/`stale` verdict per channel,
+  with last value, last timestamp and counts) and `channel_thresholds` (the
+  detector settings actually applied), on both the SQLite and TimescaleDB
+  backends. Status is written only when a channel transitions, so write volume
+  tracks transitions rather than sample rate. Thresholds are published at
+  startup for configured channels and on first appearance for channels the
+  engine registers lazily — including the `*_cn0_spread` constellations, which
+  are only discoverable from data.
+- `atri-sangam-dashboard --window-s` bounds how much history is read and
+  plotted (default 900 s).
+- `StoreSchemaError`, raised when a viewer opens a database written before
+  channel-state publishing, naming the remedy instead of degrading silently.
+
+### Fixed
+
+- **Threshold bands are centred on each channel's target, not on zero.** The
+  step rule is `abs(value - target) > threshold` and the target is not always
+  zero — C/N₀ spread targets 6 dB-Hz — so the dashboard drew that band around
+  0, off the data it was meant to bound. It now reads the daemon's published
+  thresholds instead of assuming defaults.
+- The `stale` state is rendered. It was previously unreachable in the
+  dashboard, which only ever computed `ok` or `alarm`.
+- The dashboard no longer scans the entire sample and alarm history on every
+  poll; reads are bounded by `--window-s`.
+- The dashboard no longer fabricates a `MonitorConfig`/`SiteConfig` to obtain
+  thresholds, removing the seam where the displayed limits could diverge from
+  the enforced ones.
+
+### Known issues
+
+- A channel that alarmed once and then recovered continues to display as
+  `alarm`. `DiscrepancyEngine.status()` reports `ALARM` whenever a channel's
+  cumulative `alarm_count` is above zero and never resets or decays it, so the
+  state latches for the lifetime of the process. `stale` clears correctly on
+  new data. This release makes that rule single-sourced and authoritative
+  rather than duplicated in the viewer; correcting the rule itself is a change
+  to the detection model and is tracked separately.
+
 ## [0.1.7] — 2026-07-21
 
 ### Added

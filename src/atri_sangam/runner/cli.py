@@ -38,6 +38,7 @@ from ..simulators.nmea_sim import (
 from ..storage.base import Store
 from ..storage.factory import open_store
 from .config import RunnerConfig
+from .publisher import StatusPublisher
 from .monitor import Monitor
 from .sources import GpsdSource, SerialSource, SimulatorSource
 
@@ -326,7 +327,12 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
         name=args.name, latitude_deg=args.lat, longitude_deg=args.lon, altitude_m=args.alt_m
     )
     store = _open_store_for(args)
-    engine = DiscrepancyEngine(MonitorConfig(site=site), store=store)
+    monitor_config = MonitorConfig(site=site)
+    engine = DiscrepancyEngine(monitor_config, store=store)
+    publisher = StatusPublisher(store, monitor_config)
+    # Configured channels get their bands before their first sample arrives;
+    # lazily-registered ones are picked up on first appearance by publish().
+    publisher.publish_thresholds(monitor_config.detectors.keys())
 
     if args.source == "sim":
         if args.scenario not in _SCENARIOS:
@@ -362,6 +368,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
         wwvb_collector=wwvb_collector,
         roughtime_collector=roughtime_collector,
         cn0_collector=Cn0Collector(),
+        publisher=publisher,
         config=config,
     )
     return monitor, store

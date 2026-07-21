@@ -19,21 +19,27 @@ are folded into the alarm-provenance requirement).
 
 from __future__ import annotations
 
-from ..config import MonitorConfig, SiteConfig
+import time
+
 from ..exceptions import AtriSangamError
 from ..storage.base import Store
-from ..storage.store import SqliteStore
 
 _STATUS_COLORS = {"ok": "#2e7d32", "alarm": "#c62828", "stale": "#f9a825"}
 
 
-def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
+def create_app(store: Store, title: str, refresh_ms: int = 2000,
+               window_s: float = 900.0):
     """Build the Dash application bound to a store.
 
+    Reads the daemon's published channel status and applied thresholds, so the
+    view shows the monitor's own verdict and the bands it actually enforced —
+    it derives neither.
+
     Args:
-        store: Store the collectors/engine are writing into.
-        config: Monitor configuration (used for threshold bands).
+        store: Store the daemon is writing into.
+        title: Site name for the page title and heading.
         refresh_ms: UI poll interval.
+        window_s: Seconds of history to read and plot.
 
     Returns:
         A ``dash.Dash`` instance (call ``.run()`` to serve).
@@ -51,11 +57,11 @@ def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
             " `pip install atri-sangam[dashboard]`"
         ) from exc
 
-    app = dash.Dash(__name__, title=f"Atri Sangam — {config.site.name}")
+    app = dash.Dash(__name__, title=f"Atri Sangam — {title}")
     app.layout = html.Div(
         style={"fontFamily": "system-ui, sans-serif", "margin": "1.5rem"},
         children=[
-            html.H2(f"PNT integrity — {config.site.name}"),
+            html.H2(f"PNT integrity — {title}"),
             html.Div(id="health-matrix", style={"display": "flex", "gap": "0.75rem"}),
             html.Div(id="residual-strips"),
             html.H3("Event log"),
@@ -72,21 +78,22 @@ def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
     )
     def _refresh(_n):  # pragma: no cover - exercised in browser, not unit tests
         try:
-            channels = store.channels()
-            alarms = store.alarms()
+            statuses = store.channel_statuses()
+            bands = {t.channel: t for t in store.channel_thresholds()}
+            since = time.time() - window_s
+            alarms = store.alarms(since=since)
         except AtriSangamError as exc:
             err = html.Div(f"store error: {exc}", style={"color": "#c62828"})
             return [err], [], []
 
-        alarmed = {a.channel for a in alarms}
         pills = []
         strips = []
-        for ch in channels:
-            samples = store.samples(ch)
-            status = "alarm" if ch in alarmed else "ok"
+        for record in statuses:
+            channel = record.channel
+            status = record.status.value
             pills.append(
                 html.Div(
-                    f"{ch}: {status.upper()}",
+                    f"{channel}: {status.upper()}",
                     style={
                         "background": _STATUS_COLORS[status],
                         "color": "white",
@@ -95,17 +102,24 @@ def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
                     },
                 )
             )
-            det = config.detector_for(ch)
+            samples = store.samples(channel, since=since)
             fig = go.Figure()
             fig.add_scatter(
                 x=[s.timestamp for s in samples],
                 y=[s.value for s in samples],
                 mode="lines",
-                name=ch,
+                name=channel,
             )
-            for bound in (det.step.threshold, -det.step.threshold):
-                fig.add_hline(y=bound, line_dash="dot", line_color="#c62828")
-            ch_alarms = [a for a in alarms if a.channel == ch]
+            band = bands.get(channel)
+            if band is not None:
+                # The step rule is abs(value - target) > threshold, so the band
+                # is centred on the target — not on zero.
+                for bound in (
+                    band.step_target + band.step_threshold,
+                    band.step_target - band.step_threshold,
+                ):
+                    fig.add_hline(y=bound, line_dash="dot", line_color="#c62828")
+            ch_alarms = [a for a in alarms if a.channel == channel]
             if ch_alarms:
                 fig.add_scatter(
                     x=[a.timestamp for a in ch_alarms],
@@ -115,7 +129,8 @@ def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
                     name="alarms",
                 )
             fig.update_layout(
-                title=ch, height=260, margin={"l": 40, "r": 10, "t": 40, "b": 30}
+                title=channel, height=260,
+                margin={"l": 40, "r": 10, "t": 40, "b": 30},
             )
             strips.append(dcc.Graph(figure=fig))
 
@@ -132,14 +147,14 @@ def create_app(store: Store, config: MonitorConfig, refresh_ms: int = 2000):
 
 
 def build_serve(argv: list[str] | None = None):
-    """Parse live-dashboard args and assemble what :func:`create_app` needs.
+    """Parse live-dashboard args and open the daemon's store read-only.
 
-    Opens the daemon's database read-only (fail-fast) via the selected backend
-    and builds a matching config. Kept free of any Dash import so the wiring is
-    unit-testable without the optional ``[dashboard]`` extra installed.
+    No ``MonitorConfig`` is constructed. Thresholds come from the store, so the
+    bands drawn are the bands the daemon enforced. Kept free of any Dash import
+    so the wiring is unit-testable without the optional ``[dashboard]`` extra.
 
     Returns:
-        ``(store, config, refresh_ms, port)``.
+        ``(store, refresh_ms, window_s, port, title)``.
 
     Raises:
         ConfigError: Missing target for the selected ``--store``, or a backend
@@ -164,6 +179,10 @@ def build_serve(argv: list[str] | None = None):
     parser.add_argument("--name", default="site", help="site name shown in the title")
     parser.add_argument("--port", type=int, default=8050)
     parser.add_argument("--refresh-ms", type=int, default=2000, help="UI poll interval")
+    parser.add_argument(
+        "--window-s", type=float, default=900.0,
+        help="seconds of history to read and plot (default 900)",
+    )
     args = parser.parse_args(argv)
 
     if args.store == "timescale":
@@ -174,25 +193,36 @@ def build_serve(argv: list[str] | None = None):
         if not args.db:
             raise ConfigError("--store sqlite requires --db")
         store = open_store("sqlite", args.db, read_only=True)
-    config = MonitorConfig(
-        site=SiteConfig(name=args.name, latitude_deg=0.0, longitude_deg=0.0)
-    )
-    return store, config, args.refresh_ms, args.port
+    return store, args.refresh_ms, args.window_s, args.port, args.name
 
 
 def serve_main(argv: list[str] | None = None) -> int:
     """Entry point for ``atri-sangam-dashboard`` — serve live daemon data."""
-    store, config, refresh_ms, port = build_serve(argv)
-    app = create_app(store, config, refresh_ms=refresh_ms)
+    store, refresh_ms, window_s, port, title = build_serve(argv)
+    app = create_app(store, title, refresh_ms=refresh_ms, window_s=window_s)
     app.run(debug=False, port=port)
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Serve a dashboard over a freshly simulated scenario."""
+def build_demo(argv: list[str] | None = None):
+    """Replay a scenario into a store and publish the state a daemon would.
+
+    The demo has no daemon, so nothing would otherwise write channel status or
+    thresholds and the dashboard would render no pills and no bands. Kept free
+    of any Dash import so it is unit-testable without the ``[dashboard]`` extra.
+
+    Returns:
+        ``(store, title, port)``.
+
+    Raises:
+        AtriSangamError: Unknown scenario name.
+    """
     import argparse
 
+    from ..config import MonitorConfig
     from ..demo import DEMO_SITE, run_scenario
+    from ..runner.publisher import StatusPublisher
+    from ..storage.store import SqliteStore
 
     parser = argparse.ArgumentParser(description="atri-sangam dashboard demo")
     parser.add_argument("--scenario", default="time_walk")
@@ -200,9 +230,20 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     store = SqliteStore(":memory:")
-    run_scenario(args.scenario, store=store)
-    app = create_app(store, MonitorConfig(site=DEMO_SITE))
-    app.run(debug=False, port=args.port)
+    config = MonitorConfig(site=DEMO_SITE)
+    engine = run_scenario(args.scenario, store=store)
+    publisher = StatusPublisher(store, config)
+    publisher.publish_thresholds(config.detectors.keys())
+    publisher.publish(engine.status())
+    return store, DEMO_SITE.name, args.port
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Serve a dashboard over a freshly simulated scenario."""
+    store, title, port = build_demo(argv)
+    # A finished replay: plot all of it rather than a trailing window.
+    app = create_app(store, title, window_s=float("inf"))
+    app.run(debug=False, port=port)
     return 0
 
 
