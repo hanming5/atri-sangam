@@ -145,3 +145,21 @@ def last_agreement(
         if envelope.low[cursor] <= sample.value <= envelope.high[cursor]:
             latest = sample.timestamp
     return latest
+
+
+# Severity order for the headline verdict. Silence outranks a firing alarm for
+# the same reason it does in the engine: a channel that has stopped reporting
+# is the more actionable condition.
+_SEVERITY = {"ok": 0, "alarm": 1, "stale": 2}
+
+
+def worst_status(statuses: Sequence[ChannelStatusRecord]) -> str:
+    """The most severe channel status, for the headline verdict.
+
+    Returns:
+        ``"stale"``, ``"alarm"``, ``"ok"``, or ``"unknown"`` when no channel
+        has reported yet.
+    """
+    if not statuses:
+        return "unknown"
+    return max((s.status.value for s in statuses), key=lambda v: _SEVERITY.get(v, 0))

@@ -139,3 +139,25 @@ class TestLastAgreement:
     def test_none_without_an_envelope(self):
         assert last_agreement([_s("gps_time_offset", 1.0, 0.0)],
                               EnvelopeSeries([], [], [], [])) is None
+
+
+class TestWorstStatus:
+    def _rec(self, channel, status):
+        return ChannelStatusRecord(
+            channel=channel, status=status, last_value=0.0, last_timestamp=1.0,
+            sample_count=1, alarm_count=0, updated_timestamp=1.0,
+        )
+
+    def test_stale_outranks_alarm_outranks_ok(self):
+        from atri_sangam.dashboard.figures import worst_status
+
+        assert worst_status([self._rec("a", ChannelStatus.OK)]) == "ok"
+        assert worst_status([self._rec("a", ChannelStatus.OK),
+                             self._rec("b", ChannelStatus.ALARM)]) == "alarm"
+        assert worst_status([self._rec("a", ChannelStatus.ALARM),
+                             self._rec("b", ChannelStatus.STALE)]) == "stale"
+
+    def test_no_channels_reads_as_unknown(self):
+        from atri_sangam.dashboard.figures import worst_status
+
+        assert worst_status([]) == "unknown"

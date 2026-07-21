@@ -22,9 +22,82 @@ from __future__ import annotations
 import time
 
 from ..exceptions import AtriSangamError
+from ..models import CH_GPS_TIME
 from ..storage.base import Store
+from .figures import (
+    alarm_marks,
+    consensus_envelope,
+    last_agreement,
+    staleness_gap,
+    worst_status,
+)
+from .palette import palette_for
 
 _STATUS_COLORS = {"ok": "#2e7d32", "alarm": "#c62828", "stale": "#f9a825"}
+
+
+
+# Seconds-unit references independent of the satellite constellation. These
+# form the consensus band; GPS is drawn against it, never inside it.
+INDEPENDENT_TIME_CHANNELS = (
+    "ntp_time_offset",
+    "roughtime_time_offset",
+    "wwvb_time_offset",
+    "holdover_residual",
+)
+
+# Shape, not colour, distinguishes the three detector layers.
+_MARKER_BY_DETECTOR = {"step": "x", "cusum": "triangle-up", "staleness": "square"}
+
+_STATUS_GLYPH = {"ok": "\u25cf", "alarm": "\u25b2", "stale": "\u25fc", "unknown": "\u2014"}
+_STATUS_ROLE = {"ok": "good", "alarm": "critical", "stale": "warning",
+                "unknown": "serious"}
+
+
+def _status_pills(statuses, pal, html):
+    """One pill per channel: glyph + label + colour, never colour alone."""
+    pills = []
+    for record in statuses:
+        value = record.status.value
+        pills.append(
+            html.Div(
+                f"{_STATUS_GLYPH[value]}  {record.channel}: {value.upper()}",
+                style={
+                    "background": pal.status[_STATUS_ROLE[value]],
+                    "color": "#0b0b0b" if value in ("alarm", "stale") else "#ffffff",
+                    "padding": "0.4rem 0.8rem",
+                    "borderRadius": "0.5rem",
+                    "fontWeight": "600",
+                },
+            )
+        )
+    return pills
+
+
+def _hero(statuses, gps, envelope, now, pal, html):
+    """The headline: worst status, and how long since GPS agreed with the assembly."""
+    worst = worst_status(statuses)
+    agreed_at = last_agreement(gps, envelope)
+    if agreed_at is None:
+        agreement = "no agreement in this window"
+    else:
+        elapsed = max(0.0, now - agreed_at)
+        agreement = (
+            "agreeing now" if elapsed < 1.0
+            else f"last agreed {elapsed:,.0f}s ago"
+        )
+    return html.Div(
+        style={"display": "flex", "alignItems": "baseline", "gap": "1.5rem",
+               "margin": "0.5rem 0 1rem"},
+        children=[
+            html.Span(
+                f"{_STATUS_GLYPH[worst]} {worst.upper()}",
+                style={"fontSize": "2.5rem", "fontWeight": "700",
+                       "color": pal.status[_STATUS_ROLE[worst]]},
+            ),
+            html.Span(agreement, style={"fontSize": "1.1rem", "color": pal.muted}),
+        ],
+    )
 
 
 def create_app(store: Store, title: str, refresh_ms: int = 2000,
