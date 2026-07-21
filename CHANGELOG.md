@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plotted (default 900 s).
 - `StoreSchemaError`, raised when a viewer opens a database written before
   channel-state publishing, naming the remedy instead of degrading silently.
+- **The dashboard draws agreement, not just values.** GPS is plotted against a
+  consensus band spanning the independent time references, with their median —
+  a hairline at a healthy site, fanning open under a spoof. Below it, one strip
+  per channel on a shared time axis and crosshair, grouped so no plot carries
+  two units. A stale channel's silence is shaded rather than left blank, alarm
+  markers are shaped by detector, and status is never carried by colour alone.
+  The headline is a single number: how long since GPS last agreed with the
+  assembly, judged within the GPS channel's own published step threshold.
+  Colours are validated values rather than chosen ones, in a dark-primary and a
+  light mode.
 - Per-channel `alarm_clear_s` — how long after its newest alarm a channel keeps
   reporting `alarm`. Defaults are set per channel at roughly 2–4× that
   channel's observation cadence.
