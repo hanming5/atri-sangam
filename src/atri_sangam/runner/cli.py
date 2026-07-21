@@ -21,6 +21,7 @@ from ..collectors.holdover import HoldoverModel
 from ..collectors.ntp import NtpCollector, SntpClient
 from ..collectors.ntp_consensus import MultiNtpCollector
 from ..collectors.roughtime import RoughtimeClient, RoughtimeCollector
+from ..collectors.roughtime_consensus import MultiRoughtimeCollector
 from ..collectors.wwvb import WwvbCollector
 from ..collectors.wwvb_capture import EdgeRecordSource, WwvbCaptureReceiver
 from ..config import MonitorConfig, SiteConfig
@@ -118,19 +119,33 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     p.add_argument(
         "--roughtime-server",
+        action="append",
         default=None,
-        metavar="HOST",
-        help="Roughtime server hostname; enables the cryptographically-verified "
-        "time channel. Requires --roughtime-pubkey. Omit to run without Roughtime.",
+        metavar="HOST[:PORT]",
+        help="Roughtime server; repeat it — two or more enables consensus "
+        "(majority vote + disagreement and verification-failure channels). Each "
+        "occurrence needs a matching --roughtime-pubkey in the same order. An "
+        "explicit :PORT overrides --roughtime-port. Omit to run without Roughtime.",
     )
     p.add_argument(
         "--roughtime-pubkey",
+        action="append",
         default=None,
         metavar="BASE64",
-        help="the server's long-term Ed25519 public key (base64, 32 bytes). "
-        "Required with --roughtime-server.",
+        help="the long-term Ed25519 public key (base64, 32 bytes) of the "
+        "correspondingly-positioned --roughtime-server.",
     )
-    p.add_argument("--roughtime-port", type=int, default=2002, help="Roughtime UDP port (default 2002)")
+    p.add_argument(
+        "--roughtime-port", type=int, default=2002,
+        help="default Roughtime UDP port for servers given without :PORT (default 2002)",
+    )
+    p.add_argument(
+        "--roughtime-min-agreement",
+        type=int,
+        default=None,
+        metavar="N",
+        help="consensus quorum (default: strict majority; only meaningful with >= 2 servers)",
+    )
     p.add_argument(
         "--roughtime-poll-s", type=float, default=300.0,
         help="seconds between Roughtime polls (default 300; keep it gentle)",
@@ -157,35 +172,104 @@ def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
     return MultiNtpCollector(clients, min_agreement=min_agreement)
 
 
-def _build_roughtime_collector(server: str | None, pubkey_b64: str | None, port: int):
-    """Build a RoughtimeCollector from explicit server + base64 Ed25519 key.
+def _split_host_port(entry: str, default_port: int) -> tuple[str, int]:
+    """Split ``HOST[:PORT]``, falling back to ``default_port``.
 
-    Returns ``None`` when no server is given (channel disabled). Fails fast at
-    startup — never mid-run — on a missing/invalid key or a missing [roughtime]
-    extra, so a misconfigured trust anchor cannot silently disable verification.
+    Hostnames and IPv4 literals only — a bare IPv6 literal has colons of its own
+    and would mis-split. Roughtime servers are published as hostnames, and the
+    NTP flags have the same limitation.
 
     Raises:
-        ConfigError: Server without a pubkey; non-base64 or non-32-byte key; or
-            the [roughtime] extra (Ed25519 verifier) is unavailable.
+        ConfigError: The port is present but not an integer.
     """
-    if server is None:
-        return None
-    if pubkey_b64 is None:
-        raise ConfigError("--roughtime-pubkey is required with --roughtime-server")
+    host, sep, port_text = entry.rpartition(":")
+    if not sep:
+        return entry, default_port
+    try:
+        return host, int(port_text)
+    except ValueError as exc:
+        raise ConfigError(
+            f"--roughtime-server {entry!r}: port {port_text!r} is not a number"
+        ) from exc
+
+
+def _roughtime_key(server: str, pubkey_b64: str) -> bytes:
+    """Decode and validate one server's long-term Ed25519 key.
+
+    Raises:
+        ConfigError: Not base64, or not 32 bytes. The message names the server,
+            so an operator with several keys knows which one is wrong.
+    """
     try:
         key = base64.b64decode(pubkey_b64, validate=True)
     except (ValueError, binascii.Error) as exc:
-        raise ConfigError(f"--roughtime-pubkey is not valid base64: {exc}") from exc
+        raise ConfigError(
+            f"--roughtime-pubkey for {server}: not valid base64: {exc}"
+        ) from exc
     if len(key) != 32:
         raise ConfigError(
-            f"--roughtime-pubkey must decode to 32 bytes, got {len(key)}"
+            f"--roughtime-pubkey for {server}: must decode to 32 bytes, got {len(key)}"
         )
-    # Resolve the Ed25519 verifier now so a missing [roughtime] extra fails at
-    # startup, not on the first poll. default_verify() raises ConfigError itself.
-    from ..collectors.roughtime_ed25519 import default_verify
+    return key
 
-    client = RoughtimeClient(server, key, port=port, verify=default_verify())
-    return RoughtimeCollector(client)
+
+def _build_roughtime_collector(
+    servers: list[str] | None,
+    pubkeys: list[str] | None,
+    default_port: int,
+    min_agreement: int | None,
+    verify=None,
+):
+    """Pick the Roughtime collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
+
+    Servers and keys pair by position: the Nth ``--roughtime-server`` uses the
+    Nth ``--roughtime-pubkey``. Fails fast at startup — never mid-run — on a
+    count mismatch, an invalid key, an unparseable port, or a missing
+    [roughtime] extra, so a misconfigured trust anchor cannot silently disable
+    verification.
+
+    Args:
+        verify: The Ed25519 verifier callable to use. If ``None`` (the
+            production default), it is resolved via ``default_verify()``,
+            which imports ``cryptography`` and raises ``ConfigError`` itself
+            if the ``[roughtime]`` extra is missing. Tests can pass a stub
+            verifier to exercise this function without ``cryptography``
+            installed. Resolution (when ``verify`` is ``None``) still happens
+            before any client is constructed, preserving today's fail-fast
+            behavior — a bad/missing extra cannot be masked by a per-server
+            error.
+
+    Raises:
+        ConfigError: Mismatched server/key counts; a non-base64 or non-32-byte
+            key; an unparseable port; an invalid quorum; or (when ``verify``
+            is not supplied) the [roughtime] extra (Ed25519 verifier) is
+            unavailable.
+    """
+    servers = servers or []
+    pubkeys = pubkeys or []
+    if not servers:
+        return None
+    if len(servers) != len(pubkeys):
+        raise ConfigError(
+            f"--roughtime-server given {len(servers)} time(s) but "
+            f"--roughtime-pubkey given {len(pubkeys)} time(s); each server "
+            f"needs its own key, in the same order"
+        )
+    if verify is None:
+        # Resolve the Ed25519 verifier now so a missing [roughtime] extra fails at
+        # startup, not on the first poll. default_verify() raises ConfigError itself.
+        from ..collectors.roughtime_ed25519 import default_verify
+
+        verify = default_verify()
+    clients = []
+    for entry, pubkey_b64 in zip(servers, pubkeys):
+        host, port = _split_host_port(entry, default_port)
+        key = _roughtime_key(host, pubkey_b64)
+        clients.append(RoughtimeClient(host, key, port=port, verify=verify))
+
+    if len(clients) == 1:
+        return RoughtimeCollector(clients[0])
+    return MultiRoughtimeCollector(clients, min_agreement=min_agreement)
 
 
 def _build_wwvb_collector(args: argparse.Namespace):
@@ -259,7 +343,10 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
     ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
     wwvb_collector = _build_wwvb_collector(args)
     roughtime_collector = _build_roughtime_collector(
-        args.roughtime_server, args.roughtime_pubkey, args.roughtime_port
+        args.roughtime_server,
+        args.roughtime_pubkey,
+        args.roughtime_port,
+        args.roughtime_min_agreement,
     )
     config = RunnerConfig(
         ntp_poll_s=args.ntp_poll_s,

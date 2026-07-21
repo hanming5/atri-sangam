@@ -56,9 +56,11 @@ flowchart LR
     NTP["NTP client(s)<br/>1 = single · ≥2 = consensus*"] --> nto[ntp_time_offset]
     NTP -.->|≥2 servers| ncs[ntp_consensus_spread]
     WWVB[WWVB edge capture*] --> wto[wwvb_time_offset]
-    RT[Roughtime client*<br/>Ed25519-verified] --> rto[roughtime_time_offset]
+    RT["Roughtime client(s)*<br/>Ed25519-verified<br/>1 = single · ≥2 = consensus*"] --> rto[roughtime_time_offset]
+    RT -.->|≥2 servers| rcs[roughtime_consensus_spread]
+    RT -.->|≥2 servers| rvf[roughtime_verify_failures]
 
-    gto & gpe & cn0 & hr & ser & nto & ncs & wto & rto --> ENG{{DiscrepancyEngine}}
+    gto & gpe & cn0 & hr & ser & nto & ncs & wto & rto & rcs & rvf --> ENG{{DiscrepancyEngine}}
     ENG --> STEP[step]
     ENG --> CUSUM[cusum]
     ENG --> STALE[staleness]
@@ -71,7 +73,8 @@ flowchart LR
 ```
 
 `*` = opt-in: NTP consensus needs `--ntp-server` twice or more, WWVB needs
-`--wwvb-edge-source`, Roughtime needs `--roughtime-server` + `--roughtime-pubkey`,
+`--wwvb-edge-source`, Roughtime needs `--roughtime-server` + `--roughtime-pubkey`
+(twice or more of each, paired by position, enables Roughtime consensus too),
 and the solar sensor is optional hardware. Omit them all for an air-gapped site.
 
 Three detector layers, because attacks come in three flavors:
@@ -155,6 +158,19 @@ pip install -e .[roughtime]
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --roughtime-server roughtime.cloudflare.com \
     --roughtime-pubkey gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo=
+
+# Two or more Roughtime servers turn the channel into Byzantine consensus
+# (majority vote + disagreement/verification-failure channels), the same idea
+# as multi-NTP above. --roughtime-server and --roughtime-pubkey are both
+# repeatable and pair by position; HOST:PORT overrides --roughtime-port for
+# just that server; --roughtime-min-agreement sets the quorum (default: strict
+# majority).
+atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
+    --roughtime-server roughtime.cloudflare.com \
+    --roughtime-pubkey gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo= \
+    --roughtime-server roughtime2.example.org:2003 \
+    --roughtime-pubkey <second-server-base64-pubkey> \
+    --roughtime-min-agreement 2
 ```
 
 The monitor runs one thread per source/collector behind a single lock, derives
@@ -183,7 +199,8 @@ proofs — immunity to network MITM. Requires the `[roughtime]` extra:
 pip install -e .[roughtime]
 atri-sangam-compare --scenario time_walk   # GPS diverges, NTP + Roughtime hold
 ```
-The daemon exposes it live via `--roughtime-server` + `--roughtime-pubkey`.
+The daemon exposes it live via `--roughtime-server` + `--roughtime-pubkey`
+(repeatable — two or more of each enables Byzantine consensus, same as NTP).
 
 ### Watching live data
 
@@ -249,7 +266,8 @@ for frame in sim.frames(600, TimeWalk(rate_s_per_s=0.001, begin_at_s=60)):
   channel implemented** (`collectors/wwvb.py`); **edge-record source + `--wwvb-edge-source`
   CLI wiring implemented**; native GPIO backend remains a thin user script
 - Roughtime network time channel — cryptographically-verified time via Ed25519 **`roughtime_time_offset`
-  channel + RFC-compliant codec implemented** (`collectors/roughtime*.py`); **third stream in `atri-sangam-compare` implemented**; daemon `--roughtime-server` CLI wiring **implemented**
+  channel + RFC-compliant codec implemented** (`collectors/roughtime*.py`); **third stream in `atri-sangam-compare` implemented**; daemon `--roughtime-server` CLI wiring **implemented**;
+  **multi-server Byzantine consensus implemented** (`--roughtime-server` repeated, `roughtime_consensus_spread` + `roughtime_verify_failures`)
 - Sun-sensor / camera channel wired to the included solar predictor
 - Star-tracker channel for nighttime time+position recovery
 - ~~gpsd/pyserial runner service and systemd unit~~ — implemented as `atri-sangam-run`

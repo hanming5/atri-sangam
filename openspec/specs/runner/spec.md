@@ -98,21 +98,42 @@ disabled.
 - **WHEN** the monitor is built
 - **THEN** no WWVB collector is wired
 
-### Requirement: Opt-in Roughtime channel with a mandatory trust anchor
+### Requirement: Opt-in Roughtime channel by server count, paired by position
 
 The runner SHALL enable the cryptographically-verified Roughtime channel only
-when `--roughtime-server` is supplied, and SHALL require `--roughtime-pubkey`
-(the server's base64 Ed25519 long-term key) alongside it — there is no trust-all
-fallback. `--roughtime-port` (default 2002) and `--roughtime-poll-s` (default
-300) tune the client. Configuration errors SHALL fail fast at startup, never
-mid-run: a server without a pubkey, a key that is not valid base64 or does not
-decode to 32 bytes, and a missing `[roughtime]` extra (the Ed25519 verifier)
-SHALL each raise `ConfigError`. Omitting `--roughtime-server` leaves the channel
-disabled.
+when one or more `--roughtime-server` entries are supplied: zero leaves the
+channel disabled (air-gapped), exactly one uses a single `RoughtimeCollector`,
+and two or more use a `MultiRoughtimeCollector` (Byzantine consensus).
+`--roughtime-server` and `--roughtime-pubkey` are both repeatable and SHALL
+pair by position — the Nth `--roughtime-server` uses the Nth
+`--roughtime-pubkey` — there is no trust-all fallback. Each server entry
+accepts `HOST[:PORT]`; an explicit `:PORT` overrides `--roughtime-port`
+(default 2002) for that server only. `--roughtime-min-agreement` sets the
+consensus quorum (default: strict majority; meaningful only with two or more
+servers). `--roughtime-poll-s` (default 300) tunes the poll interval.
+Configuration errors SHALL fail fast at startup, never mid-run: a
+`--roughtime-server`/`--roughtime-pubkey` count mismatch, a key that is not
+valid base64 or does not decode to 32 bytes, an unparseable `:PORT` suffix, an
+out-of-range `--roughtime-min-agreement`, and a missing `[roughtime]` extra
+(the Ed25519 verifier) SHALL each raise `ConfigError`.
 
-#### Scenario: Server without a public key fails fast
+#### Scenario: Two or more servers select consensus
 
-- **GIVEN** `--roughtime-server` supplied with no `--roughtime-pubkey`
+- **GIVEN** `--roughtime-server` supplied twice or more, each with a
+  correspondingly-positioned `--roughtime-pubkey`
+- **WHEN** the monitor is built
+- **THEN** its Roughtime collector is a `MultiRoughtimeCollector`
+
+#### Scenario: One server selects the single collector
+
+- **GIVEN** exactly one `--roughtime-server` / `--roughtime-pubkey` pair
+- **WHEN** the monitor is built
+- **THEN** its Roughtime collector is a `RoughtimeCollector`
+
+#### Scenario: Mismatched server/key counts fail fast
+
+- **GIVEN** `--roughtime-server` supplied twice but `--roughtime-pubkey`
+  supplied once
 - **WHEN** the monitor is built
 - **THEN** `ConfigError` is raised
 
@@ -122,6 +143,19 @@ disabled.
   base64 or does not decode to 32 bytes
 - **WHEN** the monitor is built
 - **THEN** `ConfigError` is raised
+
+#### Scenario: Unparseable port fails fast
+
+- **GIVEN** a `--roughtime-server` entry whose `:PORT` suffix is not an
+  integer
+- **WHEN** the monitor is built
+- **THEN** `ConfigError` is raised
+
+#### Scenario: HOST:PORT overrides the default port
+
+- **GIVEN** `--roughtime-server host.example:2003` and `--roughtime-port 2002`
+- **WHEN** the monitor is built
+- **THEN** the client built for that server queries port 2003, not 2002
 
 #### Scenario: No server leaves Roughtime off
 

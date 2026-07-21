@@ -16,10 +16,10 @@ import os
 import socket
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Sequence
 
-from ..exceptions import CollectorTimeout, RoughtimeError
+from ..exceptions import CollectorTimeout, RoughtimeError, RoughtimeTransportError
 from ..models import CH_ROUGHTIME_TIME, Sample
 
 # 4-byte tag names (short names are null- or 0xff-padded, per the wire format).
@@ -110,10 +110,19 @@ class RoughtimeResult:
     Attributes:
         midpoint_unix_s: Server midpoint, Unix seconds.
         radius_s: Stated uncertainty radius, seconds.
+        local_send_s: Local clock immediately before the request was sent.
+        local_recv_s: Local clock immediately after the reply arrived.
+
+    The two local stamps are populated by :class:`RoughtimeClient`, not by
+    :func:`verify_response` — verification is a pure function of the response
+    bytes and never reads a clock. They default to ``None`` so a result built
+    from bytes alone stays valid.
     """
 
     midpoint_unix_s: float
     radius_s: float
+    local_send_s: float | None = None
+    local_recv_s: float | None = None
 
 
 def _require(msg: dict[bytes, bytes], tags: tuple[bytes, ...], where: str) -> None:
@@ -236,6 +245,11 @@ class RoughtimeClient:
         self._verify = verify
         self._nonce = nonce_func or (lambda: os.urandom(32))
 
+    @property
+    def server(self) -> str:
+        """The configured server hostname, for logging which server misbehaved."""
+        return self._server
+
     def query(self) -> RoughtimeResult:
         """Perform one Roughtime exchange and return the verified timestamp.
 
@@ -251,22 +265,27 @@ class RoughtimeClient:
         nonce = self._nonce()
         request = build_request(nonce)
         sock = self._sock_factory()
+        t0 = self._time()
         try:
             sock.settimeout(self._timeout)  # type: ignore[attr-defined]
             sock.sendto(request, (self._server, self._port))  # type: ignore[attr-defined]
             data, _addr = sock.recvfrom(4096)  # type: ignore[attr-defined]
+            t1 = self._time()
         except socket.timeout as exc:
             raise CollectorTimeout(
                 f"Roughtime server {self._server} timed out after {self._timeout}s"
             ) from exc
         except OSError as exc:
-            raise RoughtimeError(f"Roughtime query to {self._server} failed: {exc}") from exc
+            raise RoughtimeTransportError(
+                f"Roughtime query to {self._server} failed: {exc}"
+            ) from exc
         finally:
             try:
                 sock.close()  # type: ignore[attr-defined]
             except OSError:  # pragma: no cover
                 pass
-        return verify_response(data, nonce, self._pub, self._verify)
+        result = verify_response(data, nonce, self._pub, self._verify)
+        return replace(result, local_send_s=t0, local_recv_s=t1)
 
 
 class RoughtimeCollector:
@@ -286,10 +305,18 @@ class RoughtimeCollector:
     def collect(self) -> Sample:
         """Query once and return the offset sample.
 
+        The offset is taken against the *midpoint* of the exchange, not a clock
+        read after it: the latter biases every sample by roughly one network
+        transit time. Falls back to a single clock read when a result carries no
+        local stamps (an injected client in tests).
+
         Raises:
-            CollectorTimeout, RoughtimeError: Propagated so staleness (not fake
-                data) covers the gap.
+            CollectorTimeout, RoughtimeTransportError, RoughtimeError: Propagated
+                so staleness (not fake data) covers the gap.
         """
         result = self._client.query()
-        now = self._time()
-        return Sample(self.channel, now, result.midpoint_unix_s - now)
+        if result.local_send_s is not None and result.local_recv_s is not None:
+            local = (result.local_send_s + result.local_recv_s) / 2.0
+        else:
+            local = self._time()
+        return Sample(self.channel, local, result.midpoint_unix_s - local)

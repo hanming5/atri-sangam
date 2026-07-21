@@ -223,6 +223,10 @@ class TestClient:
         client = RoughtimeClient(
             "test.invalid", _LTK,
             socket_factory=lambda: sock, verify=_accept_all, nonce_func=lambda: _NONCE,
+            # Both exchange stamps land on the same instant, so their midpoint
+            # equals it exactly — the collector's own time_func is unused
+            # once the client supplies local stamps.
+            time_func=lambda: 1_700_000_000.4,
         )
         collector = RoughtimeCollector(client, time_func=lambda: 1_700_000_000.4)
         sample = collector.collect()
@@ -261,3 +265,98 @@ class TestDefaultVerify:
 
         # 31-byte key (wrong length) → must return False, not raise.
         assert ed25519_verify(b"\x00" * 31, b"\x00" * 64, b"hello") is False
+
+
+class TestTransportErrorIsDistinct:
+    def test_socket_failure_raises_transport_error(self):
+        from atri_sangam.exceptions import RoughtimeError, RoughtimeTransportError
+
+        class ExplodingSocket:
+            def settimeout(self, _t): pass
+            def sendto(self, _d, _a): raise OSError("network is unreachable")
+            def recvfrom(self, _n): raise AssertionError("never reached")
+            def close(self): pass
+
+        client = RoughtimeClient(
+            "rt.example", b"\x00" * 32, socket_factory=ExplodingSocket, verify=lambda *_: True
+        )
+        with pytest.raises(RoughtimeTransportError):
+            client.query()
+        # Subclassing keeps every existing `except RoughtimeError` caller working.
+        assert issubclass(RoughtimeTransportError, RoughtimeError)
+
+
+class TestConsensusErrorCarriesEvidence:
+    def test_defaults_to_no_samples(self):
+        from atri_sangam.exceptions import RoughtimeConsensusError
+
+        assert RoughtimeConsensusError("nope").samples == ()
+
+    def test_carries_samples_for_the_monitor(self):
+        from atri_sangam.exceptions import RoughtimeConsensusError
+        from atri_sangam.models import Sample
+
+        evidence = (Sample("roughtime_verify_failures", 100.0, 2.0),)
+        exc = RoughtimeConsensusError("nope", samples=evidence)
+        assert exc.samples == evidence
+
+
+class TestExchangeTimestamps:
+    def _client_returning(self, midpoint_us, clock_values):
+        """A client whose verify step is stubbed and whose clock is scripted."""
+        clock = iter(clock_values)
+
+        class FakeSocket:
+            def settimeout(self, _t): pass
+            def sendto(self, _d, _a): pass
+            def recvfrom(self, _n): return (b"canned", ("rt.example", 2002))
+            def close(self): pass
+
+        client = RoughtimeClient(
+            "rt.example",
+            b"\x00" * 32,
+            socket_factory=FakeSocket,
+            time_func=lambda: next(clock),
+            verify=lambda *_: True,
+        )
+        return client
+
+    def test_query_stamps_send_and_receive_times(self, monkeypatch):
+        import atri_sangam.collectors.roughtime as rt
+
+        monkeypatch.setattr(
+            rt, "verify_response",
+            lambda *_a, **_k: rt.RoughtimeResult(midpoint_unix_s=1000.0, radius_s=1.0),
+        )
+        client = self._client_returning(1000.0, [100.0, 100.4])
+        result = client.query()
+
+        assert result.local_send_s == 100.0
+        assert result.local_recv_s == 100.4
+        # verify_response stays pure — it never sees a clock.
+        assert result.midpoint_unix_s == 1000.0
+
+    def test_collector_offsets_against_the_exchange_midpoint(self, monkeypatch):
+        import atri_sangam.collectors.roughtime as rt
+
+        monkeypatch.setattr(
+            rt, "verify_response",
+            lambda *_a, **_k: rt.RoughtimeResult(midpoint_unix_s=1000.0, radius_s=1.0),
+        )
+        client = self._client_returning(1000.0, [100.0, 100.4])
+        sample = rt.RoughtimeCollector(client).collect()
+
+        # Midpoint of the exchange is 100.2, not the post-round-trip 100.4.
+        assert sample.timestamp == pytest.approx(100.2)
+        assert sample.value == pytest.approx(899.8)
+
+    def test_collector_falls_back_when_timestamps_absent(self):
+        import atri_sangam.collectors.roughtime as rt
+
+        class StubClient:
+            def query(self):
+                return rt.RoughtimeResult(midpoint_unix_s=1000.0, radius_s=1.0)
+
+        sample = rt.RoughtimeCollector(StubClient(), time_func=lambda: 100.0).collect()
+        assert sample.timestamp == pytest.approx(100.0)
+        assert sample.value == pytest.approx(900.0)

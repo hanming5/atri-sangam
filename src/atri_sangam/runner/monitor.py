@@ -129,16 +129,30 @@ class Monitor:
                 self._engine.ingest(sample)
 
     def _roughtime_step(self) -> None:
-        """Poll Roughtime once and ingest the verified-time sample."""
+        """Poll Roughtime once and ingest the verified-time sample(s).
+
+        Handles both collector shapes: the single-server collector returns one
+        ``Sample``, the consensus collector a list. A failed consensus round
+        may still carry integrity samples on its exception — chiefly the count
+        of servers that failed verification, which is exactly the evidence
+        worth persisting when a round fails.
+        """
         if self._roughtime is None:
             return
         try:
-            sample = self._roughtime.collect()
-        except CollectorError as exc:  # timeout or verification/parse failure
+            result = self._roughtime.collect()
+        except CollectorError as exc:  # timeout, verification, or consensus failure
             logger.warning("Roughtime poll failed: %s", exc)
+            evidence = getattr(exc, "samples", ())
+            if evidence:
+                with self._lock:
+                    for sample in evidence:
+                        self._engine.ingest(sample)
             return
+        samples = result if isinstance(result, list) else [result]
         with self._lock:
-            self._engine.ingest(sample)
+            for sample in samples:
+                self._engine.ingest(sample)
 
     def _staleness_step(self, now: float) -> None:
         """Sweep for silent channels."""
