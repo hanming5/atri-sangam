@@ -93,3 +93,52 @@ class TestDemoStore:
         ]
         a.close()
         b.close()
+
+
+class TestExportDemo:
+    def test_it_writes_a_page_per_scenario_and_one_runtime(self, tmp_path):
+        from atri_sangam.dashboard.export import SCENARIOS, export_demo
+
+        written = export_demo(tmp_path)
+        names = {p.name for p in written}
+        assert "index.html" in names
+        assert len(names) == len(SCENARIOS) + 1
+        assert (tmp_path / "plotly.min.js").exists(), "one shared runtime"
+
+    def test_pages_reference_the_shared_runtime_not_a_cdn(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert 'src="plotly.min.js"' in page
+        assert "cdn.plot.ly" not in page
+        assert str(tmp_path) not in page, "no absolute local paths"
+
+    def test_every_page_says_it_is_a_replay(self, tmp_path):
+        from atri_sangam.dashboard.export import SCENARIOS, export_demo
+
+        export_demo(tmp_path)
+        for scenario in SCENARIOS:
+            page = (tmp_path / f"{scenario.replace('_', '-')}.html").read_text(
+                encoding="utf-8"
+            )
+            assert "recorded replay" in page.lower()
+
+    def test_clean_page_carries_the_consensus_band(self, tmp_path):
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert "consensus range" in page
+        assert "no independent reference" not in page
+
+    def test_exports_are_byte_stable(self, tmp_path):
+        """A rebuild must not produce a spurious diff in the site repo."""
+        from atri_sangam.dashboard.export import export_demo
+
+        first = tmp_path / "a"
+        second = tmp_path / "b"
+        export_demo(first)
+        export_demo(second)
+        for name in ("clean.html", "time-walk.html"):
+            assert (first / name).read_bytes() == (second / name).read_bytes()
