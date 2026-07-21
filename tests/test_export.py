@@ -230,3 +230,16 @@ class TestScenarioPanels:
         export_demo(tmp_path)
         page = (tmp_path / "time-walk.html").read_text(encoding="utf-8")
         assert 'class="lede"' in page
+
+    def test_angle_brackets_in_docs_survive_as_text(self, tmp_path):
+        """<constellation> is placeholder text, not an HTML tag.
+
+        Unescaped, the browser parses it as an unknown element and drops it,
+        leaving a panel that reads '_cn0_spread' with the placeholder gone.
+        """
+        from atri_sangam.dashboard.export import export_demo
+
+        export_demo(tmp_path)
+        page = (tmp_path / "clean.html").read_text(encoding="utf-8")
+        assert "&lt;constellation&gt;_cn0_spread" in page
+        assert "<constellation>" not in page

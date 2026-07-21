@@ -10,6 +10,7 @@ Spec: ``docs/superpowers/specs/2026-07-21-public-demo-export-design.md``.
 
 from __future__ import annotations
 
+import html as _html
 import random
 from dataclasses import dataclass
 
@@ -211,14 +212,20 @@ _INTROS = {
 
 
 def _panel_html(channel: str) -> str:
-    """The variable / source / description / formula block for one chart."""
+    """The variable / source / description / formula block for one chart.
+
+    Every field is HTML-escaped. The C/N0 entry's variable is literally
+    ``<constellation>_cn0_spread``; unescaped, a browser parses that as an
+    unknown element and silently drops it, leaving a panel that reads
+    ``_cn0_spread`` with the placeholder gone.
+    """
     doc = doc_for(channel)
     return (
         '<div class="panel"><dl>'
-        f"<dt>Variable</dt><dd><code>{doc.variable}</code></dd>"
-        f"<dt>Source</dt><dd>{doc.source}</dd>"
-        f"<dt>Description</dt><dd>{doc.description}</dd>"
-        f'<dt>Formula</dt><dd class="formula">{doc.formula}</dd>'
+        f"<dt>Variable</dt><dd><code>{_html.escape(doc.variable)}</code></dd>"
+        f"<dt>Source</dt><dd>{_html.escape(doc.source)}</dd>"
+        f"<dt>Description</dt><dd>{_html.escape(doc.description)}</dd>"
+        f'<dt>Formula</dt><dd class="formula">{_html.escape(doc.formula)}</dd>'
         "</dl></div>"
     )
 
@@ -227,7 +234,8 @@ def _detectors_html() -> str:
     """The three detector rules, stated once per page."""
     rows = "".join(
         f"<tr><td><strong>{name}</strong></td>"
-        f'<td class="mono">{rule}</td><td class="mono">{src}</td></tr>'
+        f'<td class="mono">{_html.escape(rule)}</td>'
+        f'<td class="mono">{_html.escape(src)}</td></tr>'
         for name, rule, src in DETECTOR_DOCS
     )
     return (
@@ -368,8 +376,9 @@ def export_demo(out_dir) -> list:
             store.close()
 
     terms_rows = "".join(
-        f"<tr><td><strong>{term}</strong></td><td>{expansion}</td>"
-        f"<td>{meaning}</td></tr>"
+        f"<tr><td><strong>{_html.escape(term)}</strong></td>"
+        f"<td>{_html.escape(expansion)}</td>"
+        f"<td>{_html.escape(meaning)}</td></tr>"
         for term, expansion, meaning in TERMS
     )
     cards = "".join(
