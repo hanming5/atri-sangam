@@ -222,11 +222,10 @@ the daemon actually applied — centred on that channel's target, which is not
 always zero (C/N₀ spread targets 6 dB-Hz). `--window-s` bounds how much history
 is read and plotted, 900 s by default.
 
-> **Known limitation.** A channel that alarmed once and then recovered keeps
-> showing `alarm`. The engine reports `ALARM` whenever a channel's cumulative
-> alarm count is above zero and never decays it, so the pill latches until the
-> process restarts. `stale` clears correctly on new data. Fixing the latch is a
-> change to the detection model, tracked separately.
+A channel's pill returns to green once it has been quiet for `alarm_clear_s` —
+`alarm` means *alarmed recently*, not *alarmed ever*, so the display tracks the
+site's current state rather than accumulating history. The event log and the
+cumulative alarm count keep that history.
 
 ## Deploying at your own site
 

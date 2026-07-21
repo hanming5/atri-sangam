@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   plotted (default 900 s).
 - `StoreSchemaError`, raised when a viewer opens a database written before
   channel-state publishing, naming the remedy instead of degrading silently.
+- Per-channel `alarm_clear_s` — how long after its newest alarm a channel keeps
+  reporting `alarm`. Defaults are set per channel at roughly 2–4× that
+  channel's observation cadence.
 
 ### Fixed
 
@@ -37,16 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The dashboard no longer fabricates a `MonitorConfig`/`SiteConfig` to obtain
   thresholds, removing the seam where the displayed limits could diverge from
   the enforced ones.
-
-### Known issues
-
-- A channel that alarmed once and then recovered continues to display as
-  `alarm`. `DiscrepancyEngine.status()` reports `ALARM` whenever a channel's
-  cumulative `alarm_count` is above zero and never resets or decays it, so the
-  state latches for the lifetime of the process. `stale` clears correctly on
-  new data. This release makes that rule single-sourced and authoritative
-  rather than duplicated in the viewer; correcting the rule itself is a change
-  to the detection model and is tracked separately.
+- **A channel that alarmed once and then recovered no longer displays as
+  alarmed forever.** Channel status reports `alarm` only while an alarm is
+  recent, measured against the channel's newest sample. The cumulative alarm
+  count is still published as context, but no longer determines status.
 
 ## [0.1.7] — 2026-07-21
 
