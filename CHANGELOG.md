@@ -5,6 +5,46 @@ All notable changes to Atri Sangam are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **Multi-server Roughtime consensus.** `--roughtime-server` and
+  `--roughtime-pubkey` are now repeatable and pair by position, so the
+  cryptographically-verified time channel no longer rests on a single server.
+  Two or more servers agree a robust offset by Marzullo interval intersection
+  (`--roughtime-min-agreement` sets the quorum, default strict majority), with
+  each interval built from the server's *signed* RADI uncertainty plus half the
+  measured round-trip time, centred on the exchange midpoint. `HOST[:PORT]`
+  allows servers on non-standard ports. Two new integrity channels:
+  `roughtime_consensus_spread` (inter-server disagreement) and
+  `roughtime_verify_failures` (responses failing cryptographic verification,
+  alarming on a single failure). A server's signed radius is capped at
+  `max_radius_s` (default 10 s) to raise the cost of one malicious server
+  manufacturing a false quorum out of an unbounded uncertainty claim — **this
+  is a mitigation, not a closure**: a radius that stays under the cap can still
+  bridge two honest, genuinely-disagreeing servers, and when it does the
+  liar's own centre still drives `roughtime_consensus_spread` past its alarm
+  threshold, so the false consensus is loud rather than silent. Single-server
+  deployments are unaffected.
+
+### Fixed
+- `roughtime_time_offset` allowed a maximum sample age of 120 s while
+  `--roughtime-poll-s` defaults to 300 s, producing a false "outage or jamming"
+  staleness alarm on every poll cycle. Raised to 900 s; the two new consensus
+  channels get the same limit.
+- `ntp_consensus_spread` had no explicit detector entry, so it inherited the
+  10 s staleness limit from the runtime fallback while `--ntp-poll-s` defaults
+  to 64 s — producing the same false "outage or jamming" alarm every poll
+  cycle for any site running multi-NTP consensus, live since v0.1.0. Now has
+  an explicit detector with a 200 s limit (about three missed polls).
+- A socket-level failure in the Roughtime client was raised as `RoughtimeError`,
+  indistinguishable from a forged signature. Socket failures now raise
+  `RoughtimeTransportError` (a subclass, so existing callers are unaffected), so
+  a network outage is never miscounted as a cryptographic verification failure.
+- The single-server Roughtime offset was computed against a clock read *after*
+  the round trip, biasing every sample by roughly one network transit time. It
+  now uses the midpoint of the exchange.
+
 ## [0.1.6] — 2026-07-20
 
 ### Added
