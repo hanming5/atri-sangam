@@ -37,6 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The dashboard no longer fabricates a `MonitorConfig`/`SiteConfig` to obtain
   thresholds, removing the seam where the displayed limits could diverge from
   the enforced ones.
+- **The NMEA parser's untrusted input is now bounded and range-checked.**
+  `_parse_latlon` rejects degrees outside the range implied by the hemisphere
+  letter — a checksum-valid `9130.0000,N` previously parsed to 91.5° latitude
+  and flowed into the distance calculation as a numerically valid, meaningless
+  value. `validate_sentence` refuses anything longer than the NMEA 0183 maximum
+  of 82 characters before computing the checksum, and the gpsd and serial
+  transports bound each read, so a stream that never sends a line terminator
+  cannot be buffered without limit.
 
 ### Known issues
 
@@ -47,6 +55,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   new data. This release makes that rule single-sourced and authoritative
   rather than duplicated in the viewer; correcting the rule itself is a change
   to the detection model and is tracked separately.
+
+### Changed
+
+- Sentences longer than the NMEA 0183 maximum of 82 characters are now
+  rejected. A non-conforming receiver that emits longer sentences will have
+  them dropped and logged rather than parsed.
 
 ## [0.1.7] — 2026-07-21
 
