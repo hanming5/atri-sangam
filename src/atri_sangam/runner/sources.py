@@ -11,6 +11,7 @@ Spec: ``openspec/specs/runner/spec.md``.
 from __future__ import annotations
 
 import socket
+import time
 from typing import Iterator, Protocol, runtime_checkable
 
 from ..exceptions import ConfigError
@@ -45,6 +46,13 @@ class SimulatorSource:
         duration_s: Simulated span to emit.
         scenario: Attack/clean profile.
         rate_hz: Frames per simulated second.
+        paced: When true, emit in real time — sleep so that wall-clock elapsed
+            tracks simulated elapsed. The daemon needs this: it stamps samples
+            with the wall clock, so an unpaced replay makes GPS-reported time
+            race ahead of local time and every channel alarms on a clean
+            scenario. Defaults to false so tests and demos stay fast.
+        sleep: Injectable sleep (for tests).
+        clock: Injectable monotonic clock (for tests).
     """
 
     def __init__(
@@ -54,14 +62,33 @@ class SimulatorSource:
         scenario: Scenario,
         *,
         rate_hz: float = 1.0,
+        paced: bool = False,
+        sleep=time.sleep,
+        clock=time.monotonic,
     ) -> None:
         self._sim = simulator
         self._duration = duration_s
         self._scenario = scenario
         self._rate = rate_hz
+        self._paced = paced
+        self._sleep = sleep
+        self._clock = clock
 
     def lines(self) -> Iterator[str]:
-        for frame in self._sim.frames(self._duration, self._scenario, self._rate):
+        started = self._clock()
+        for i, frame in enumerate(
+            self._sim.frames(self._duration, self._scenario, self._rate)
+        ):
+            if self._paced:
+                # Absolute target, not a per-frame sleep: per-frame work would
+                # otherwise accumulate into drift, which is the same failure
+                # this fixes, only smaller.
+                delay = (started + i / self._rate) - self._clock()
+                if delay > 0:
+                    self._sleep(delay)
+            # Pacing happens BEFORE this guard on purpose: a dropout frame
+            # yields nothing but must still cost wall time, or a simulated
+            # outage passes instantly and staleness never fires.
             if frame.rmc is not None:  # dropout frames are silence — staleness handles them
                 yield frame.rmc
                 yield from frame.gsv  # satellites-in-view cycle (C/N0 channel)
