@@ -65,9 +65,7 @@ class TestDemoStore:
             {ch: store.samples(ch) for ch in INDEPENDENT_TIME_CHANNELS}
         )
         assert env.timestamps, "clean must produce a consensus band"
-        tol = {t.channel: t for t in store.channel_thresholds()}[
-            CH_GPS_TIME
-        ].step_threshold
+        tol = {t.channel: t for t in store.channel_thresholds()}[CH_GPS_TIME].cusum_k
         assert last_agreement(store.samples(CH_GPS_TIME), env, tol) is not None
         store.close()
 
@@ -142,3 +140,21 @@ class TestExportDemo:
         export_demo(second)
         for name in ("clean.html", "time-walk.html"):
             assert (first / name).read_bytes() == (second / name).read_bytes()
+
+
+    def test_a_slow_spoof_loses_agreement_well_before_the_end(self):
+        """The step threshold would hide this: CUSUM exists to catch drift that
+        stays under it, so an agreement clock keyed to the step threshold would
+        report agreement throughout the attack it is illustrating."""
+        from atri_sangam.dashboard.app import INDEPENDENT_TIME_CHANNELS, build_view
+        from atri_sangam.dashboard.figures import last_agreement
+
+        store, meta = _demo_store("time_walk")
+        view = build_view(store, window_s=float("inf"), now=meta.now)
+        agreed_at = last_agreement(view.gps, view.envelope, view.tolerance)
+        assert agreed_at is not None
+        assert meta.now - agreed_at > 60, (
+            "a slow spoof must visibly lose agreement, not appear to agree "
+            "until the final sample"
+        )
+        store.close()

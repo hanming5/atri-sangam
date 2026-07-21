@@ -255,7 +255,13 @@ def build_view(store: Store, window_s: float = 900.0, mode: str = "dark",
 
     return ViewData(
         figure=fig, statuses=statuses, gps=gps, envelope=envelope,
-        tolerance=gps_band.step_threshold if gps_band else 0.0,
+        # CUSUM's slack k, not the step threshold: k is the daemon's own
+        # definition of "drift smaller than this is noise", while the step
+        # threshold is an alarm level. A slow spoof stays under the step
+        # threshold by design — that is what CUSUM exists to catch — so using
+        # it here would report agreement throughout the very attack the page
+        # is illustrating.
+        tolerance=gps_band.cusum_k if gps_band else 0.0,
         alarms=alarms, now=now,
     )
 
