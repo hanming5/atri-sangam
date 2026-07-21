@@ -7,7 +7,13 @@ from __future__ import annotations
 import pytest
 
 from atri_sangam.exceptions import StorageError
-from atri_sangam.models import Alarm, Sample
+from atri_sangam.models import (
+    Alarm,
+    ChannelStatus,
+    ChannelStatusRecord,
+    ChannelThresholds,
+    Sample,
+)
 from atri_sangam.storage.base import Store
 from atri_sangam.storage.timescale import TimescaleStore
 
@@ -144,3 +150,68 @@ def test_driver_error_becomes_storage_error():
     conn.raise_on_execute = RuntimeError("boom")
     with pytest.raises(StorageError):
         store.add_sample(Sample("gps_time_offset", 1.0, 0.02))
+
+
+def test_timescale_writes_channel_status_with_upsert_sql():
+    store, conn = _store()
+    conn.executed.clear()
+    store.set_channel_status(
+        ChannelStatusRecord(
+            channel="gps_time_offset", status=ChannelStatus.ALARM,
+            last_value=0.4, last_timestamp=10.0, sample_count=2,
+            alarm_count=1, updated_timestamp=11.0,
+        )
+    )
+    sql, params = conn.executed[-1]
+    assert "INSERT INTO channel_status" in sql
+    assert "ON CONFLICT (channel) DO UPDATE" in sql
+    assert params[0] == "gps_time_offset"
+    assert params[1] == "alarm"  # the enum's value, not its repr
+
+
+def test_timescale_writes_channel_thresholds_with_upsert_sql():
+    store, conn = _store()
+    conn.executed.clear()
+    store.set_channel_thresholds(
+        ChannelThresholds(
+            channel="gps_cn0_spread", step_threshold=3.0, step_target=6.0,
+            cusum_k=0.5, cusum_h=5.0, cusum_target=6.0, max_sample_age_s=30.0,
+        )
+    )
+    sql, params = conn.executed[-1]
+    assert "INSERT INTO channel_thresholds" in sql
+    assert "ON CONFLICT (channel) DO UPDATE" in sql
+    assert params == ("gps_cn0_spread", 3.0, 6.0, 0.5, 5.0, 6.0, 30.0)
+
+
+def test_timescale_creates_state_tables_but_not_as_hypertables():
+    # They are keyed state, one row per channel — nothing to partition on.
+    _, conn = _store()
+    blob = _sql_blob(conn)
+    assert "CREATE TABLE IF NOT EXISTS channel_status" in blob
+    assert "CREATE TABLE IF NOT EXISTS channel_thresholds" in blob
+    assert "create_hypertable('channel_status'" not in blob
+    assert "create_hypertable('channel_thresholds'" not in blob
+
+
+def test_timescale_reads_channel_thresholds():
+    store, conn = _store()
+    conn.fetch_rows = [("gps_cn0_spread", 3.0, 6.0, 0.5, 5.0, 6.0, 30.0)]
+    assert store.channel_thresholds() == [
+        ChannelThresholds(
+            channel="gps_cn0_spread", step_threshold=3.0, step_target=6.0,
+            cusum_k=0.5, cusum_h=5.0, cusum_target=6.0, max_sample_age_s=30.0,
+        )
+    ]
+
+
+def test_timescale_reads_channel_statuses():
+    store, conn = _store()
+    conn.fetch_rows = [("gps_time_offset", "stale", 0.4, 10.0, 2, 1, 11.0)]
+    assert store.channel_statuses() == [
+        ChannelStatusRecord(
+            channel="gps_time_offset", status=ChannelStatus.STALE,
+            last_value=0.4, last_timestamp=10.0, sample_count=2,
+            alarm_count=1, updated_timestamp=11.0,
+        )
+    ]
