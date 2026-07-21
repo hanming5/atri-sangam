@@ -134,6 +134,11 @@ def _default_detectors() -> Mapping[str, DetectorConfig]:
                 step=StepConfig(threshold=0.25),
                 cusum=CusumConfig(k=0.01, h=0.3),
             ),
+            models.CH_NTP_SPREAD: DetectorConfig(
+                step=StepConfig(threshold=0.5),          # servers disagreeing by > 0.5s
+                cusum=CusumConfig(k=0.05, h=0.5),
+                max_sample_age_s=200.0,                  # ~3 missed polls at the 64s default
+            ),
             models.CH_HOLDOVER: DetectorConfig(
                 step=StepConfig(threshold=0.1),
                 cusum=CusumConfig(k=0.005, h=0.1),
