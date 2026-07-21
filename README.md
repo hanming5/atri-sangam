@@ -212,8 +212,21 @@ writer; the daemon runs its store in WAL so reader and writer never contend.
 pip install -e .[dashboard]
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> --db live.db &   # writes
 atri-sangam-dashboard --db live.db --name <SITE>                       # views
-#   -> http://localhost:8050  (--port / --refresh-ms to taste)
+#   -> http://localhost:8050  (--port / --refresh-ms / --window-s to taste)
 ```
+
+The dashboard shows the daemon's **own** verdict and settings, not its own
+re-derivation: the `ok`/`alarm`/`stale` pill per channel is the state the engine
+computed, and each residual strip's threshold band is read from the thresholds
+the daemon actually applied — centred on that channel's target, which is not
+always zero (C/N₀ spread targets 6 dB-Hz). `--window-s` bounds how much history
+is read and plotted, 900 s by default.
+
+> **Known limitation.** A channel that alarmed once and then recovered keeps
+> showing `alarm`. The engine reports `ALARM` whenever a channel's cumulative
+> alarm count is above zero and never decays it, so the pill latches until the
+> process restarts. `stale` clears correctly on new data. Fixing the latch is a
+> change to the detection model, tracked separately.
 
 ## Deploying at your own site
 

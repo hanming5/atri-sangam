@@ -167,6 +167,47 @@ channel-status publishing; restart the daemon to migrate" — rather than
 silently falling back to the current wrong-but-pretty behaviour. Silent
 degradation is how defects 1 and 2 survived this long.
 
+### Reconciliation with the implementation
+
+Four corrections, each verified against the code during implementation. Where
+this section differs from the sections above, this section is correct.
+
+- `staleness_limit_s` does not exist; the field is `DetectorConfig.max_sample_age_s`
+  (`config.py:28`). Records and columns use that name.
+- `ChannelThresholds` also carries `step_target` and `cusum_target`. The step
+  rule is `abs(value - target) > threshold` and the target is not always zero —
+  the C/N₀ detector uses `target=6.0` (`config.py:106`) — so a viewer given only
+  the threshold would draw that band 6 dB-Hz off. This turned out to be the
+  most substantive fix in the change.
+- `TimescaleStore(read_only=True)` skips schema creation but has no client-side
+  write guard (`timescale.py:86-88`); write rejection there is a Postgres
+  permission concern. Only SQLite's read-only rejection is asserted in tests.
+- C/N₀ channels are **not** in `MonitorConfig.detectors`; they resolve through
+  `detector_for`'s `*_cn0_spread` suffix rule, because which constellations
+  exist is only discoverable from data. They are published on first appearance,
+  not at startup — confirmed live, where `glonass_cn0_spread` appeared mid-run
+  and received its bands on that sweep.
+
+### Correction: the red-forever latch is NOT fixed by this design
+
+§5 of this design claimed the three-way status would make "a recovered channel
+go green again". **That is false, and the claim is withdrawn.**
+
+`DiscrepancyEngine.status()` resolves `ALARM` from `state.alarm_count > 0`
+(`engine.py:154`), and `ingest()` increments that counter without ever resetting
+it (`engine.py:91`) — only `state.stale` is reset on new data (`engine.py:85`).
+So the engine's own model latches on first alarm exactly as the dashboard's
+re-derivation did. Publishing the engine's verdict makes the rule
+**single-sourced and authoritative**; it does not make it correct.
+
+What this design does deliver: bands that provably match the enforced
+thresholds, a reachable `stale` state, windowed reads, and the removal of the
+viewer's second status implementation.
+
+Fixing the latch means changing what `ALARM` *means* — alarms within a recent
+window, or a decay — which touches the anomaly-detection contract rather than
+persistence, and belongs in its own design cycle.
+
 ## Data flow
 
 ```
