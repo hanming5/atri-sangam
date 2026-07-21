@@ -26,11 +26,13 @@ class _ChannelState:
     step: StepDetector
     cusum: CusumDetector
     max_sample_age_s: float
+    alarm_clear_s: float
     last_sample: Sample | None = None
     sample_count: int = 0
     alarm_count: int = 0
     alarms: list[Alarm] = field(default_factory=list)
     stale: bool = False
+    last_alarm_ts: float | None = None
 
 
 class DiscrepancyEngine:
@@ -59,6 +61,7 @@ class DiscrepancyEngine:
                 step=StepDetector(det.step),
                 cusum=CusumDetector(det.cusum),
                 max_sample_age_s=det.max_sample_age_s,
+                alarm_clear_s=det.alarm_clear_s,
             )
             self._channels[channel] = state
         return state
@@ -91,6 +94,10 @@ class DiscrepancyEngine:
         ]
         state.alarm_count += len(alarms)
         state.alarms.extend(alarms)
+        if alarms:
+            # Step and CUSUM alarms carry this sample's timestamp, so the clear
+            # window is anchored on the sample clock — see the design doc.
+            state.last_alarm_ts = sample.timestamp
 
         if self._store is not None:
             self._store.add_sample(sample)
@@ -132,6 +139,7 @@ class DiscrepancyEngine:
                 ),
             )
             state.alarm_count += 1
+            state.last_alarm_ts = now
             state.alarms.append(alarm)
             alarms.append(alarm)
             if self._store is not None:
@@ -139,6 +147,19 @@ class DiscrepancyEngine:
         return alarms
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _recently_alarmed(state: _ChannelState) -> bool:
+        """Whether a channel alarmed within its clear window.
+
+        Measured on the sample clock: the channel clears once its newest sample
+        is more than ``alarm_clear_s`` past its newest alarm. A channel with no
+        new samples cannot advance its own window, which is why STALE takes
+        precedence in :meth:`status` — that ordering is load-bearing.
+        """
+        if state.last_alarm_ts is None or state.last_sample is None:
+            return False
+        return state.last_sample.timestamp - state.last_alarm_ts <= state.alarm_clear_s
+
     def status(self) -> dict[str, dict[str, object]]:
         """Snapshot of per-channel health for the dashboard.
 
@@ -151,7 +172,7 @@ class DiscrepancyEngine:
         for channel, state in self._channels.items():
             if state.stale:
                 status = ChannelStatus.STALE
-            elif state.alarm_count > 0:
+            elif self._recently_alarmed(state):
                 status = ChannelStatus.ALARM
             else:
                 status = ChannelStatus.OK
