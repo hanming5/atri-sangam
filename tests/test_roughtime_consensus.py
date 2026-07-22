@@ -355,3 +355,30 @@ class TestFalseConsensusClosed:
         clients = [FakeClient(), FakeClient()]
         with pytest.raises(ConfigError):
             MultiRoughtimeCollector(clients, max_half_width_s=bad)
+
+    def test_the_configured_quorum_governs_corroboration(self):
+        # Two honest servers at 0.0 signing a wide 0.2s radius, plus a
+        # liar at 0.19 signing a near-zero radius. The median is 0.0,
+        # which only the two honest intervals contain -- the liar's tight
+        # interval does not. So exactly 2 servers corroborate.
+        #
+        # At min_agreement=3 that is not enough and the round must fail.
+        # If the collector ever passed a hardcoded quorum instead of the
+        # configured one, this would wrongly succeed, and a site asking
+        # for 3-server agreement would silently get 2.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.2, rtt_s=0.002, server="honest-a"),
+            FakeClient(offset_s=0.0, radius_s=0.2, rtt_s=0.002, server="honest-b"),
+            FakeClient(offset_s=0.19, radius_s=0.0, rtt_s=0.002, server="fast-liar"),
+        ]
+        with pytest.raises(RoughtimeConsensusError):
+            MultiRoughtimeCollector(clients, min_agreement=3).collect()
+
+        # Same servers at quorum 2: two backers suffice, and the liar's
+        # claimed precision still buys it nothing.
+        samples = _by_channel(
+            MultiRoughtimeCollector(
+                clients, min_agreement=2, time_func=lambda: 1000.0
+            ).collect()
+        )
+        assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=1e-3)
