@@ -481,8 +481,9 @@ class TestMaxRadiusBoundFromTheCli:
 
     def test_the_radius_bound_gates_before_the_width_bound(self):
         # THE POINT OF THE FLAG. At defaults the wide server is dropped.
-        # Raising ONLY the width bound changes nothing, because the radius
-        # check rejects first. Both must be raised.
+        # Raising ONLY the width bound changes nothing: a server must clear
+        # BOTH bounds, and this one's signed 12s radius still exceeds the
+        # 10s radius bound. Both must be raised.
         at_defaults = MultiRoughtimeCollector(self._fakes(), time_func=lambda: 1000.0)
         _, spread, fails = at_defaults.collect()
         assert spread.value == pytest.approx(0.0, abs=1e-3)
