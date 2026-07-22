@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from atri_sangam.collectors.ntp import NtpResult
@@ -199,3 +201,48 @@ class TestFalseConsensusClosed:
                 MultiNtpCollector(
                     [FakeClient(5.0), FakeClient(5.0)], max_half_width_s=bad
                 )
+
+    def test_the_configured_quorum_governs_corroboration(self):
+        # Two honest servers at 0.0 on slow links, plus a fast-replying
+        # liar at 0.19. The median is 0.0, which only the two honest
+        # servers' intervals contain -- the liar's tight [0.189, 0.191]
+        # does not. So exactly 2 sources corroborate.
+        #
+        # At min_agreement=3 that is not enough and the round must fail.
+        # If the collector ever passed a hardcoded quorum instead of the
+        # configured one, this would wrongly succeed, and a site asking
+        # for 3-server agreement would silently get 2.
+        clients = [
+            FakeClient(0.0, delay=0.4),
+            FakeClient(0.0, delay=0.4),
+            FakeClient(0.19, delay=0.002),
+        ]
+        with pytest.raises(NtpConsensusError):
+            MultiNtpCollector(clients, min_agreement=3).collect()
+
+        # Same servers, quorum 2: two backers are enough, and the liar's
+        # claimed precision still buys it nothing.
+        consensus, _ = MultiNtpCollector(
+            clients, min_agreement=2, time_func=lambda: 1000.0
+        ).collect()
+        assert consensus.value == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_width_drop_names_the_server_at_warning(self, caplog):
+        # agree() would exclude this server anyway, so the ONLY observable
+        # effect of the collector's inline width check is this log line.
+        # Without an assertion on it, the operator-facing signal that a
+        # specific server is being ignored can be deleted silently.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=4.0, server="stalled-one"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            consensus, _ = MultiNtpCollector(
+                clients, time_func=lambda: 1000.0
+            ).collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("stalled-one" in r.getMessage() for r in warnings)
+        # And it must not be logged at ERROR: a slow link is not an attack.
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
