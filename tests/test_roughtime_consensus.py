@@ -198,19 +198,25 @@ class TestRadiusBound:
         assert fails.value == 0.0
 
     def test_radius_past_the_boundary_is_dropped_even_when_width_allows_it(self):
-        # max_half_width_s raised out of the way so max_radius_s is the ONLY
-        # thing that can reject this server. Without this, deleting the
-        # radius check entirely leaves the suite green, because the width
-        # bound absorbs every over-radius fixture.
+        # max_half_width_s is raised out of the way so max_radius_s is the
+        # ONLY thing that can reject this server -- otherwise the width
+        # bound absorbs every over-radius fixture and deleting the radius
+        # check entirely leaves the suite green.
+        #
+        # The over-radius server reports a DIFFERENT offset on purpose. If
+        # all three agreed, consensus and spread would be identical whether
+        # it was kept or dropped, and this test would observe nothing.
+        # Kept, its 5.0s offset would put the spread at 5.0.
         clients = [
-            FakeClient(offset_s=0.0, radius_s=0.01),
-            FakeClient(offset_s=0.0, radius_s=0.01),
-            FakeClient(offset_s=0.0, radius_s=10.5, server="over-radius"),
+            FakeClient(offset_s=0.0, radius_s=0.01, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, server="b"),
+            FakeClient(offset_s=5.0, radius_s=10.5, server="over-radius"),
         ]
         c = MultiRoughtimeCollector(
             clients, max_half_width_s=20.0, time_func=lambda: 1000.0
         )
-        _, spread, fails = c.collect()
+        consensus, spread, fails = c.collect()
+        assert consensus.value == pytest.approx(0.0, abs=1e-3)
         assert spread.value == pytest.approx(0.0, abs=1e-3)  # excluded, observably
         assert fails.value == 0.0                            # and not a crypto failure
 
