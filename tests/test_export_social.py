@@ -121,3 +121,30 @@ def test_a_missing_card_fails_loudly(tmp_path, monkeypatch):
     )
     with pytest.raises(AtriSangamError, match="social card"):
         export_mod.export_demo(tmp_path / "out", base_url=BASE)
+
+
+def test_the_index_carries_the_sloka_under_the_title(plain_export):
+    # The verse the project is named for, on the demo's front page. Pinned
+    # because it is the one piece of the page a reader meets before any
+    # explanation, and it is easy to lose in a template edit.
+    page = (plain_export / "index.html").read_text(encoding="utf-8")
+    heading = page.index("<h1>")
+    lede = page.index('<p class="lede">')
+    sloka = page.index('class="sloka"')
+    assert heading < sloka < lede, "the sloka must sit between the title and the lede"
+
+    # Devanagari original, not a transliteration standing in for it.
+    assert "अत्रयस्तमन्वविन्दन्नह्यन्ये अशक्नुवन्" in page
+    # English rendering and attribution travel with it.
+    assert "the Atris recovered; no others were able" in page
+    assert "Rig Veda 5.40.9" in page
+    # Tagged so a screen reader does not read Sanskrit as English.
+    assert '<div class="sloka" lang="sa">' in page
+
+
+def test_only_the_index_carries_the_sloka(plain_export):
+    # Scenario pages are working replays, not the front door. Keeping the
+    # verse to one page stops it becoming furniture.
+    for name in ("clean", "time-walk", "position-jump", "dropout"):
+        page = (plain_export / f"{name}.html").read_text(encoding="utf-8")
+        assert 'class="sloka"' not in page, name
