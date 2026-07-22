@@ -125,6 +125,11 @@ class TestIntervalConstruction:
     def test_interval_spans_radius_plus_half_rtt(self):
         # radius 1.0, rtt 0.4 -> half-width 1.2. Two servers 2.3 apart still
         # overlap (2 * 1.2 = 2.4); widen the gap and they must not.
+        # This is the ONLY pin on the transit term's (rtt / 2) scale, and it
+        # is valid only because 1.2 < DEFAULT_MAX_HALF_WIDTH_S (2.0).
+        # Lowering that bound below 1.2 breaks this test for an unrelated
+        # reason -- the width guard, not the transit-term arithmetic -- and
+        # would silently remove this pin.
         near = [FakeClient(offset_s=0.0, radius_s=1.0, rtt_s=0.4),
                 FakeClient(offset_s=2.3, radius_s=1.0, rtt_s=0.4)]
         assert MultiRoughtimeCollector(near, time_func=lambda: 500.0).collect()
@@ -312,11 +317,17 @@ class TestFalseConsensusClosed:
         # Replaces test_permitted_radius_can_still_bridge_documents_residual.
         # The bridging server's radius is under BOTH bounds, so only
         # corroboration can reject it -- and does.
-        clients = [
+        honest = [
             FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002),
             FakeClient(offset_s=0.3, radius_s=0.01, rtt_s=0.002),
-            FakeClient(offset_s=0.15, radius_s=0.5, rtt_s=0.002),
         ]
+        # Control: the honest pair alone must genuinely disagree (too few to
+        # reach quorum), or the three-client assertion below would stay green
+        # even if a lower DEFAULT_MAX_HALF_WIDTH_S let them agree unaided.
+        with pytest.raises(RoughtimeConsensusError):
+            MultiRoughtimeCollector(honest).collect()
+
+        clients = [*honest, FakeClient(offset_s=0.15, radius_s=0.5, rtt_s=0.002)]
         with pytest.raises(RoughtimeConsensusError):
             MultiRoughtimeCollector(clients).collect()
 
@@ -325,11 +336,16 @@ class TestFalseConsensusClosed:
         # That test existed because the old rule failed SILENTLY below the
         # spread alarm threshold. There is now no false consensus to be
         # silent about.
-        clients = [
+        honest = [
             FakeClient(offset_s=0.0, radius_s=0.005, rtt_s=0.002),
             FakeClient(offset_s=0.06, radius_s=0.005, rtt_s=0.002),
-            FakeClient(offset_s=0.03, radius_s=0.5, rtt_s=0.002),
         ]
+        # Control, as above: establish the honest pair genuinely disagrees
+        # before the bridging server is added.
+        with pytest.raises(RoughtimeConsensusError):
+            MultiRoughtimeCollector(honest).collect()
+
+        clients = [*honest, FakeClient(offset_s=0.03, radius_s=0.5, rtt_s=0.002)]
         with pytest.raises(RoughtimeConsensusError):
             MultiRoughtimeCollector(clients).collect()
 

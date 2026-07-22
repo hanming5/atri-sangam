@@ -2,13 +2,14 @@
 
 ## Purpose
 
-Turn several independent NTP servers into a time channel that out-votes a
-strict minority of falsetickers: agree a robust `ntp_time_offset` and expose
-inter-server disagreement as `ntp_consensus_spread`. A server's claimed
-precision decides only whether it is heard, never how much it counts, and the
-agreed value must be corroborated by a quorum of servers that vouch for it.
-Half or more of the servers lying is outside the guarantee — see the strict
-minority requirement below.
+Turn several independent NTP servers into a time channel that agrees a robust
+`ntp_time_offset` and exposes inter-server disagreement as
+`ntp_consensus_spread`. A server's claimed precision no longer decides how
+much a surviving server counts, and the agreed value must be corroborated by
+a quorum of servers that vouch for it — but claimed precision still decides
+*which* servers survive, and a minority of lying servers can determine the
+agreed offset when the honest servers declare differing precision. See the
+requirement below for the measured bound.
 
 ## Requirements
 
@@ -111,18 +112,28 @@ no channel — a slow link is not an attack.
 - **THEN** the consensus is agreed from the two honest servers and the third is
   logged at WARNING
 
-### Requirement: The guarantee holds only for a strict minority
+### Requirement: Survivorship, not a strict-minority bound, decides the skew
 
-The system SHALL out-vote a **strict minority** of lying servers among the
-survivors, and SHALL NOT be represented as tolerating half or more.
+The system does **not** guarantee that a strict minority of lying servers is
+out-voted. Claimed precision no longer decides how much a surviving server
+counts — but it still decides **which** servers survive, and only survivors
+are counted. A liar claiming a tight interval near a wide honest server's
+edge can make its own overlap with the tightest-count region tighter than
+that honest server's, evicting the precise honest server from the survivor
+set. The median is then taken over the remaining survivors, so the liar's
+claimed value can dominate it, and corroboration still passes because the
+remaining survivors' intervals do contain the result. A strict minority of
+lying servers — even a single one — can determine the agreed offset this way,
+provided the honest servers among the responders declare **differing**
+precision.
 
-A coalition of half the survivors can move the agreed value, but only within
-bounds. To drag the median to `L/2` the coalition must claim a half-width of
-at least `L/2` — a liar claiming a tighter interval cannot vouch for the value
-it manufactured and fails corroboration. The achievable skew is therefore
-bounded by `min(honest half-width, max_half_width_s)`: **a coalition cannot
-push the consensus outside the interval the honest servers themselves
-declared.**
+The achievable skew is bounded by `min(max_half_width_s, the largest honest
+half-width among the responders)` — a maximum over honest half-widths, not a
+minimum — and is **zero when every honest server declares the same
+half-width**, because there is then no tighter overlap for a liar to
+manufacture. Heterogeneous honest precision is what enables the attack, and
+running servers on diverse paths, which this collector's own docstring
+recommends for redundancy, produces exactly that.
 
 This is the Byzantine bound. It is stated here, with its limit measured rather
 than asserted, because this specification has twice overstated the guarantee.
@@ -134,12 +145,13 @@ than asserted, because this specification has twice overstated the guarantee.
 - **WHEN** a consensus round runs with quorum 3
 - **THEN** the consensus offset is 0 s
 
-#### Scenario: Half the servers lying moves the consensus
+#### Scenario: A liar evicts a precise honest server when honest precision differs
 
-- **GIVEN** two honest servers at 0 s over a 0.4 s delay
-- **AND** two lying servers at 0.2 s over a 0.2 s delay
-- **WHEN** a consensus round runs with quorum 3
-- **THEN** the consensus offset is 0.1 s, not 0 s
+- **GIVEN** one honest server at 0 s on a 0.10 s delay and one at 0 s on a 1.00 s delay
+- **AND** one lying server at 0.95 s on a 1.00 s delay
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the consensus offset is 0.475 s, because the precise honest server is
+  excluded from the survivor set and the median is taken over the remaining two
 
 #### Scenario: A coalition too precise to corroborate is rejected
 

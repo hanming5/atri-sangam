@@ -240,3 +240,45 @@ class TestAgreeDocumentedResiduals:
         ]
         result = agree(sources, quorum=3, max_half_s=1.0)
         assert result.offset == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_liar_can_evict_a_precise_honest_server(self):
+        # THE RESIDUAL. Marzullo returns the tightest max-count region, and
+        # survivors are those overlapping it, so a liar placed near a WIDE
+        # honest server's edge makes its own overlap tighter than the precise
+        # honest server's -- evicting that server from the survivor set. The
+        # median is over survivors only.
+        #
+        # The sibling sweep above holds both honest half-widths equal, which
+        # makes this impossible by construction. Heterogeneous honest
+        # precision is what enables it, and diverse paths produce exactly that.
+        result = agree(
+            [
+                Source(0.0, 0.05, "honest-precise"),
+                Source(0.0, 0.50, "honest-wide"),
+                Source(0.95, 0.50, "liar"),
+            ],
+            quorum=2,
+            max_half_s=1.0,
+        )
+        assert result is not None
+        assert result.offset == pytest.approx(0.475, abs=1e-9)
+        assert "honest-precise" not in result.survivors
+
+    def test_identical_honest_precision_admits_no_skew(self):
+        # The bound's other half: when every honest server declares the same
+        # half-width there is no tighter overlap for a liar to manufacture,
+        # and a single liar cannot move the result at all.
+        worst = 0.0
+        for xi in range(1, 201):
+            result = agree(
+                [
+                    Source(0.0, 0.05, "honest-a"),
+                    Source(0.0, 0.05, "honest-b"),
+                    Source(xi / 100.0, 0.05, "liar"),
+                ],
+                quorum=2,
+                max_half_s=1.0,
+            )
+            if result is not None:
+                worst = max(worst, abs(result.offset))
+        assert worst == pytest.approx(0.0, abs=1e-9)

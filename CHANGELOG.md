@@ -54,21 +54,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stalled its reply widened its own interval until it bridged two honest
   servers that genuinely disagreed, turning a correct `NtpConsensusError` into
   a confident answer. Both are now closed: the agreed offset is the **median
-  of the surviving servers' own reported offsets**, so claimed precision
-  decides only whether a server is heard and never how much it counts; and
-  that offset must be **corroborated** by at least a quorum of survivors whose
-  own intervals contain it, which a bridging server cannot satisfy. Interval
-  half-widths are additionally bounded — 1.0 s for NTP (`max_half_width_s`),
-  2.0 s for Roughtime — with servers past the bound logged at WARNING and
-  counted on no channel. For Roughtime this replaces `max_radius_s +
-  timeout_s / 2` as the effective width bound, removing a dependence on a
-  socket timeout configured in another module; `max_radius_s` remains a check
-  on the signed claim. **`ntp_time_offset` and `roughtime_time_offset` values
-  shift slightly for existing multi-server deployments** — median rather than
-  region midpoint — and corroboration turns some borderline rounds into a
-  consensus error rather than a sample, which staleness detection then covers.
-  The guarantee covers a strict minority of lying servers, not half or more;
-  that boundary is now stated in both specs and pinned by tests.
+  of the surviving servers' own reported offsets**, so claimed precision no
+  longer decides how much a surviving server counts; and that offset must be
+  **corroborated** by at least a quorum of survivors whose own intervals
+  contain it, which a bridging server cannot satisfy. Interval half-widths
+  are additionally bounded — 1.0 s for NTP (`max_half_width_s`), 2.0 s for
+  Roughtime — with servers past the bound logged at WARNING and counted on no
+  channel. For Roughtime this replaces `max_radius_s + timeout_s / 2` as the
+  effective width bound, removing a dependence on a socket timeout configured
+  in another module; `max_radius_s` remains a check on the signed claim.
+  **`ntp_time_offset` and `roughtime_time_offset` values shift slightly for
+  existing multi-server deployments** — median rather than region midpoint —
+  and corroboration turns some borderline rounds into a consensus error
+  rather than a sample, which staleness detection then covers. Claimed
+  precision still decides *which* servers survive, and a minority of lying
+  servers can determine the agreed offset when the honest servers declare
+  differing precision — that residual is now measured and stated in both
+  specs and pinned by tests, rather than the previously-claimed strict-
+  minority guarantee, which does not hold. Neither bound is configurable
+  from the command line yet; a site whose round-trip delays exceed
+  `max_half_width_s` will see every server dropped and the channel go
+  silent every round, caught by staleness detection rather than by a
+  remedy.
 - **Threshold bands are centred on each channel's target, not on zero.** The
   step rule is `abs(value - target) > threshold` and the target is not always
   zero — C/N₀ spread targets 6 dB-Hz — so the dashboard drew that band around

@@ -5,11 +5,13 @@
 Provide a cryptographically-authenticated, GPS- and network-MITM-independent
 time reference. A single configured server produces `roughtime_time_offset`
 samples (verified server midpoint minus the local exchange midpoint, seconds).
-Two or more servers turn the channel into a consensus that out-votes a
-minority of lying or compromised servers whose claimed uncertainty is
-implausible. A server's signed uncertainty decides only whether it is heard,
-never how much it counts, and the agreed value must be corroborated by a
-quorum of servers whose own intervals contain it. The consensus exposes
+Two or more servers turn the channel into a consensus over lying or
+compromised servers whose claimed uncertainty is implausible. A server's
+signed uncertainty no longer decides how much a surviving server counts, and
+the agreed value must be corroborated by a quorum of servers whose own
+intervals contain it — but signed uncertainty still decides *which* servers
+survive, and a minority of lying servers can determine the agreed offset when
+the honest servers sign differing uncertainty. The consensus exposes
 inter-server disagreement as
 `roughtime_consensus_spread` and cryptographic-verification failures as
 `roughtime_verify_failures`.
@@ -168,16 +170,25 @@ bridge two honest servers that genuinely disagree can no longer manufacture a
 quorum: the value it produces lies inside neither honest interval, so it fails
 corroboration.
 
-As on the NTP channel, the guarantee covers a **strict minority** of lying
-servers among the survivors, not half or more, with the same measured bound:
-a coalition of half the survivors cannot push the consensus outside the
-interval the honest servers themselves declared.
+As on the NTP channel, claimed precision no longer decides how much a
+surviving server counts — but it still decides **which** servers survive,
+and only survivors are counted. A liar signing a tight radius near a wide
+honest server's edge can evict that honest server from the survivor set the
+same way a fast-answering NTP liar can, so a minority of lying servers can
+determine the agreed offset when the honest servers sign differing
+uncertainty. The achievable skew is bounded by `min(max_half_width_s, the
+largest honest half-width among the responders)`, and is zero when every
+honest server signs the same uncertainty.
 
 At default settings `max_half_width_s` (2.0 s) is tighter than `max_radius_s`
 (10.0 s), and since the derived half-width is never less than the signed
-radius, the width bound rejects everything the radius bound would. The radius
-bound therefore only takes effect when an operator raises `max_half_width_s`
-above it. It is retained rather than removed because the two check
+radius, any server the radius bound would reject also exceeds the width
+bound. The radius check still runs, and still fires, at these defaults — a
+server signing more than 10.0 s radius is dropped by it and logged with its
+own WARNING before the width check is ever reached. What is true is only
+that *removing* the radius check would change nothing at these defaults: the
+width check would drop the same server anyway, just logged as a width
+violation instead. It is retained rather than removed because the two check
 cryptographically distinct assertions — one what the server *signed for*, the
 other what the exchange *produced*.
 

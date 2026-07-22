@@ -118,8 +118,12 @@ def agree(
     2. **Intersection** — :func:`marzullo` over the survivors' intervals.
     3. **Median** (combine, never rejects) — the offset is the median of the
        survivors' *own* offsets. A narrow interval decides *whether* a source
-       survives, never *how much* it counts, so claimed precision buys an
-       attacker nothing.
+       survives, never *how much* it counts once it has — but survivorship
+       itself is decided by the tightest-overlap region, so a liar claiming a
+       tight interval near a wide honest server's edge can still evict that
+       honest server from the survivor set and dominate the median. Claimed
+       precision buys an attacker nothing among fellow survivors; it can still
+       buy it a seat and cost a precise honest server theirs.
     4. **Corroboration** — the median must lie inside at least ``quorum``
        survivors' intervals, endpoints included. A server that bridges two
        honest servers overlaps both, but the value it manufactures lands

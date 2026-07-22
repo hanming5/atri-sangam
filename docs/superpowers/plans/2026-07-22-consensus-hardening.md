@@ -1,5 +1,12 @@
 # Consensus Hardening Implementation Plan
 
+> **Historical record.** This plan's text, including its Byzantine-bound
+> claims and scenario text, predates the whole-branch review that found the
+> strict-minority guarantee to be false (see `.superpowers/sdd/progress.md`
+> and the corrected requirement in `openspec/specs/ntp-consensus/spec.md`).
+> It is kept as-written for the execution history; `openspec/` is
+> authoritative for current behavior, not this file.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Close the two false-consensus attacks — skew by claimed precision, and manufactured quorum by bridging — on both the NTP and Roughtime consensus channels.

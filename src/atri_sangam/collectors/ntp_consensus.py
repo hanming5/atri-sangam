@@ -45,8 +45,11 @@ class MultiNtpCollector:
 
     Polls each client, agrees a robust offset via :func:`agree`, and emits
     two samples: the consensus ``ntp_time_offset`` and the inter-server
-    ``ntp_consensus_spread``. A strict minority of falsetickers cannot move
-    the consensus; wide disagreement surfaces on the spread channel.
+    ``ntp_consensus_spread``. Claimed precision no longer decides how much a
+    surviving server counts — but it still decides which servers survive, and
+    a minority of falsetickers can move the consensus when the honest servers
+    declare differing precision; wide disagreement surfaces on the spread
+    channel regardless.
 
     Args:
         clients: Two or more configured SNTP clients on diverse paths.
@@ -110,12 +113,14 @@ class MultiNtpCollector:
         """
         offsets: list[float] = []
         sources: list[Source] = []
+        responded = 0
         for client in self._clients:
             try:
                 result = client.query()
             except (CollectorTimeout, NtpQueryError) as exc:
                 logger.warning("NTP server dropped from consensus round: %s", exc)
                 continue
+            responded += 1
             if result.delay_s < 0:
                 logger.warning(
                     "NTP server dropped from consensus round: negative round-trip "
@@ -141,7 +146,8 @@ class MultiNtpCollector:
 
         if len(sources) < self._min:
             raise NtpConsensusError(
-                f"only {len(sources)} NTP servers responded, need {self._min} to agree"
+                f"{responded} NTP servers responded but only {len(sources)} passed "
+                f"the interval-width and delay guards, need {self._min} to agree"
             )
         agreement = agree(sources, self._min, self._max_half_width_s)
         if agreement is None:

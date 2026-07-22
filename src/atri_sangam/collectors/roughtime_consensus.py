@@ -9,9 +9,12 @@ The false-quorum attack, where one malicious server signs an oversized
 uncertainty to bridge two honest, genuinely-disagreeing clusters, is closed:
 the derived half-width is bounded by ``max_half_width_s`` (see below), the
 agreed offset is the median of survivors' own offsets so a wide claimed
-uncertainty buys an attacker nothing, and that median must still be
+uncertainty cannot outweigh a fellow survivor, and that median must still be
 corroborated by a quorum of survivors' own intervals — which a bridging
-server, by construction, cannot satisfy.
+server, by construction, cannot satisfy. A *tight* claimed uncertainty is a
+different story: it still decides which servers survive the Marzullo
+intersection, and a liar signing a near-zero radius near a wide honest
+server's edge can evict that honest server from the survivor set.
 
 Roughtime gives consensus a better input than NTP does: each response carries
 ``RADI``, an uncertainty the server *signs for*, rather than an interval
@@ -48,6 +51,8 @@ from ..models import (
     CH_ROUGHTIME_VERIFY_FAIL,
     Sample,
 )
+# Re-exported: the Marzullo core moved to the shared module, but this has been
+# its public import path since v0.1.0 — keep it working.
 from .consensus import Interval, Source, agree, marzullo
 from .roughtime import RoughtimeClient
 
@@ -156,6 +161,7 @@ class MultiRoughtimeCollector:
         offsets: list[float] = []
         sources: list[Source] = []
         verify_failures = 0
+        verified = 0
 
         for client in self._clients:
             try:
@@ -181,6 +187,7 @@ class MultiRoughtimeCollector:
                     exc,
                 )
                 continue
+            verified += 1
 
             t0, t1 = result.local_send_s, result.local_recv_s
             if t0 is None or t1 is None:  # pragma: no cover - client always stamps
@@ -233,8 +240,9 @@ class MultiRoughtimeCollector:
 
         if len(sources) < self._min:
             raise RoughtimeConsensusError(
-                f"only {len(sources)} Roughtime servers verified, need "
-                f"{self._min} to agree ({verify_failures} failed verification)",
+                f"{verified} Roughtime servers verified but only {len(sources)} passed "
+                f"the radius, width and RTT guards, need {self._min} to agree "
+                f"({verify_failures} failed verification)",
                 samples=(fail_sample,),
             )
         agreement = agree(sources, self._min, self._max_half_width_s)

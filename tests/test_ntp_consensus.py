@@ -195,6 +195,21 @@ class TestFalseConsensusClosed:
         consensus, _ = c.collect()
         assert consensus.value == pytest.approx(5.0, abs=1e-9)
 
+    def test_a_width_dropped_server_does_not_reach_the_spread_channel(self):
+        # Matches the spec scenario. With identical offsets the consensus is
+        # 5.0 either way, so the spread assertion is what observes the
+        # exclusion: kept, this server would put it at 0.5.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.5, delay=4.0, server="stalled-one"),
+        ]
+        consensus, spread = MultiNtpCollector(
+            clients, time_func=lambda: 1000.0
+        ).collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        assert spread.value == pytest.approx(0.0, abs=1e-9)
+
     def test_max_half_width_must_be_finite_and_positive(self):
         for bad in (0.0, -1.0, float("inf"), float("nan")):
             with pytest.raises(ConfigError):
