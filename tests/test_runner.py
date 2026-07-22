@@ -13,7 +13,7 @@ from atri_sangam.collectors.gps import GpsSampleFactory
 from atri_sangam.collectors.holdover import HoldoverModel
 from atri_sangam.config import MonitorConfig, SiteConfig
 from atri_sangam.discrepancy.engine import DiscrepancyEngine
-from atri_sangam.exceptions import CollectorTimeout
+from atri_sangam.exceptions import CollectorTimeout, ConfigError
 from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME, CH_HOLDOVER, Sample
 from atri_sangam.runner.config import RunnerConfig
 from atri_sangam.runner.monitor import Monitor
@@ -595,3 +595,68 @@ class TestStatePublishing:
         assert published.step_target == expected.step.target
         assert published.step_target != 0.0
         assert published.step_threshold == expected.step.threshold
+
+
+class TestNtpMaxHalfWidthFlag:
+    """The CLI can raise or lower the interval-width bound.
+
+    Without this, a site whose round-trip delays exceed the built-in 1.0s
+    bound loses the whole channel: every server dropped, a consensus error
+    every round, and no remedy short of editing the source.
+    """
+
+    def _fakes(self):
+        # The third server's 3.0s delay gives a 1.5s half-width, past the
+        # 1.0s default but inside a raised 2.0s bound. Its offset differs
+        # from the others on purpose: with identical offsets the consensus
+        # would be 5.0 whether it was counted or dropped, and the test would
+        # observe nothing.
+        from test_ntp_consensus import FakeClient
+
+        return [
+            FakeClient(5.0, delay=0.02, server="fast-a"),
+            FakeClient(5.0, delay=0.02, server="fast-b"),
+            FakeClient(5.5, delay=3.0, server="slow"),
+        ]
+
+    def test_omitting_the_flag_leaves_the_collector_default(self):
+        from atri_sangam.collectors.ntp_consensus import DEFAULT_MAX_HALF_WIDTH_S
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        collector = _build_ntp_collector(["a.example", "b.example"], None)
+        assert collector._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+
+    def test_the_flag_changes_which_servers_are_counted(self):
+        # The assertion that matters. Checking the attribute alone would pass
+        # against a collector that stores the value and ignores it.
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        at_default = _build_ntp_collector(["a.example", "b.example", "c.example"], None)
+        at_default._clients = self._fakes()
+        at_default._time = lambda: 1000.0
+        _, spread = at_default.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-9)  # slow server dropped
+
+        raised = _build_ntp_collector(
+            ["a.example", "b.example", "c.example"], None, max_half_width_s=2.0
+        )
+        raised._clients = self._fakes()
+        raised._time = lambda: 1000.0
+        _, spread = raised.collect()
+        assert spread.value == pytest.approx(0.5, abs=1e-9)  # slow server counted
+
+    @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
+    def test_an_invalid_bound_fails_at_startup(self, bad):
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        with pytest.raises(ConfigError):
+            _build_ntp_collector(["a.example", "b.example"], None, max_half_width_s=bad)
+
+    def test_a_single_server_ignores_the_flag(self):
+        # One server builds the single-server collector, which performs no
+        # intersection and has no width bound. Same as --ntp-min-agreement.
+        from atri_sangam.collectors.ntp import NtpCollector
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        collector = _build_ntp_collector(["only.example"], None, max_half_width_s=9.0)
+        assert isinstance(collector, NtpCollector)

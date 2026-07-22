@@ -90,6 +90,17 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="consensus quorum (default: strict majority; only meaningful with >= 2 servers)",
     )
     p.add_argument(
+        "--ntp-max-half-width-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="upper bound on a server's interval half-width, delay_s / 2 "
+        "(default 1.0). Servers past it are dropped with a WARNING and counted "
+        "nowhere. Raising this widens how far one server can reach when bridging "
+        "two honest servers that disagree — raise it only if a legitimately slow "
+        "path is silencing the channel. Only meaningful with >= 2 servers.",
+    )
+    p.add_argument(
         "--wwvb-edge-source",
         default=None,
         metavar="PATH",
@@ -148,13 +159,28 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="consensus quorum (default: strict majority; only meaningful with >= 2 servers)",
     )
     p.add_argument(
+        "--roughtime-max-half-width-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="upper bound on a server's interval half-width, radius_s + rtt / 2 "
+        "(default 2.0, sized for the customary 1s signed RADI). Servers past it "
+        "are dropped with a WARNING and NOT counted as verification failures. "
+        "Raising this widens how far one server can reach when bridging two "
+        "honest servers that disagree. Only meaningful with >= 2 servers.",
+    )
+    p.add_argument(
         "--roughtime-poll-s", type=float, default=300.0,
         help="seconds between Roughtime polls (default 300; keep it gentle)",
     )
     return p.parse_args(argv)
 
 
-def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
+def _build_ntp_collector(
+    servers: list[str] | None,
+    min_agreement: int | None,
+    max_half_width_s: float | None = None,
+):
     """Pick the NTP collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
 
     Returns ``None`` (NTP disabled), an :class:`NtpCollector`, or a
@@ -162,7 +188,8 @@ def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
     ``Sample`` and the ``list[Sample]`` return shapes.
 
     Raises:
-        ConfigError: Propagated from ``MultiNtpCollector`` for an invalid quorum.
+        ConfigError: Propagated from ``MultiNtpCollector`` for an invalid
+            quorum or an invalid ``max_half_width_s``.
     """
     servers = servers or []
     if not servers:
@@ -170,7 +197,10 @@ def _build_ntp_collector(servers: list[str] | None, min_agreement: int | None):
     clients = [SntpClient(host) for host in servers]
     if len(clients) == 1:
         return NtpCollector(clients[0])
-    return MultiNtpCollector(clients, min_agreement=min_agreement)
+    kwargs = {"min_agreement": min_agreement}
+    if max_half_width_s is not None:
+        kwargs["max_half_width_s"] = max_half_width_s
+    return MultiNtpCollector(clients, **kwargs)
 
 
 def _split_host_port(entry: str, default_port: int) -> tuple[str, int]:
@@ -220,6 +250,7 @@ def _build_roughtime_collector(
     default_port: int,
     min_agreement: int | None,
     verify=None,
+    max_half_width_s: float | None = None,
 ):
     """Pick the Roughtime collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
 
@@ -242,9 +273,9 @@ def _build_roughtime_collector(
 
     Raises:
         ConfigError: Mismatched server/key counts; a non-base64 or non-32-byte
-            key; an unparseable port; an invalid quorum; or (when ``verify``
-            is not supplied) the [roughtime] extra (Ed25519 verifier) is
-            unavailable.
+            key; an unparseable port; an invalid quorum or ``max_half_width_s``;
+            or (when ``verify`` is not supplied) the [roughtime] extra
+            (Ed25519 verifier) is unavailable.
     """
     servers = servers or []
     pubkeys = pubkeys or []
@@ -270,7 +301,10 @@ def _build_roughtime_collector(
 
     if len(clients) == 1:
         return RoughtimeCollector(clients[0])
-    return MultiRoughtimeCollector(clients, min_agreement=min_agreement)
+    kwargs = {"min_agreement": min_agreement}
+    if max_half_width_s is not None:
+        kwargs["max_half_width_s"] = max_half_width_s
+    return MultiRoughtimeCollector(clients, **kwargs)
 
 
 def _build_wwvb_collector(args: argparse.Namespace):
@@ -354,13 +388,16 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
     else:  # serial
         source = SerialSource(args.serial_port, baudrate=args.serial_baud)
 
-    ntp_collector = _build_ntp_collector(args.ntp_server, args.ntp_min_agreement)
+    ntp_collector = _build_ntp_collector(
+        args.ntp_server, args.ntp_min_agreement, args.ntp_max_half_width_s
+    )
     wwvb_collector = _build_wwvb_collector(args)
     roughtime_collector = _build_roughtime_collector(
         args.roughtime_server,
         args.roughtime_pubkey,
         args.roughtime_port,
         args.roughtime_min_agreement,
+        max_half_width_s=args.roughtime_max_half_width_s,
     )
     config = RunnerConfig(
         ntp_poll_s=args.ntp_poll_s,

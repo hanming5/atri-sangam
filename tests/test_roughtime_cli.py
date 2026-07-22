@@ -22,8 +22,14 @@ KEY_B = base64.b64encode(b"\x02" * 32).decode()
 _STUB_VERIFY = lambda *_: True  # noqa: E731
 
 
-def _build(servers, keys, *, port=2002, min_agreement=None, verify=_STUB_VERIFY):
-    return _build_roughtime_collector(servers, keys, port, min_agreement, verify=verify)
+def _build(
+    servers, keys, *, port=2002, min_agreement=None, verify=_STUB_VERIFY,
+    max_half_width_s=None,
+):
+    return _build_roughtime_collector(
+        servers, keys, port, min_agreement, verify=verify,
+        max_half_width_s=max_half_width_s,
+    )
 
 
 class TestDispatch:
@@ -92,3 +98,64 @@ class TestArgParsing:
         assert args.roughtime_server == ["a.example", "b.example:2003"]
         assert args.roughtime_pubkey == [KEY_A, KEY_B]
         assert args.roughtime_min_agreement == 2
+
+
+class TestMaxHalfWidthFlag:
+    def test_omitting_the_flag_leaves_the_collector_default(self):
+        from atri_sangam.collectors.roughtime_consensus import DEFAULT_MAX_HALF_WIDTH_S
+
+        collector = _build(["a.example", "b.example"], [KEY_A, KEY_B])
+        assert collector._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+
+    def test_the_flag_reaches_the_collector(self):
+        collector = _build(
+            ["a.example", "b.example"], [KEY_A, KEY_B], max_half_width_s=5.0
+        )
+        assert isinstance(collector, MultiRoughtimeCollector)
+        assert collector._max_half_width_s == 5.0
+
+    @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
+    def test_an_invalid_bound_fails_at_startup(self, bad):
+        with pytest.raises(ConfigError):
+            _build(["a.example", "b.example"], [KEY_A, KEY_B], max_half_width_s=bad)
+
+    def test_a_single_server_ignores_the_flag(self):
+        collector = _build(["only.example"], [KEY_A], max_half_width_s=9.0)
+        assert isinstance(collector, RoughtimeCollector)
+
+    def test_the_flag_changes_which_servers_are_counted(self):
+        # The assertion that matters, matching the NTP twin. Checking the
+        # attribute alone would pass against a collector that stores the
+        # value and ignores it.
+        #
+        # The third server's 3.0s signed radius gives a ~3.001s half-width,
+        # past the 2.0s default but inside a raised 4.0s bound. Its offset
+        # differs on purpose: with identical offsets the consensus would be
+        # 5.0 whether it was counted or dropped, and the test would observe
+        # nothing.
+        from test_roughtime_consensus import FakeClient
+
+        def fakes():
+            return [
+                FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002, server="fast-a"),
+                FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002, server="fast-b"),
+                FakeClient(offset_s=5.5, radius_s=3.0, rtt_s=0.002, server="wide"),
+            ]
+
+        at_default = _build(["a.example", "b.example", "c.example"], [KEY_A, KEY_B, KEY_A])
+        at_default._clients = fakes()
+        at_default._time = lambda: 1000.0
+        _, spread, fails = at_default.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-9)  # wide server dropped
+        assert fails.value == 0.0  # and NOT counted as a verification failure
+
+        raised = _build(
+            ["a.example", "b.example", "c.example"],
+            [KEY_A, KEY_B, KEY_A],
+            max_half_width_s=4.0,
+        )
+        raised._clients = fakes()
+        raised._time = lambda: 1000.0
+        _, spread, fails = raised.collect()
+        assert spread.value == pytest.approx(0.5, abs=1e-9)  # wide server counted
+        assert fails.value == 0.0
