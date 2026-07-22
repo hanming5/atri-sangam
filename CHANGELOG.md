@@ -44,6 +44,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Closed the survivor-eviction residual left open by the previous consensus
+  fix.** That fix selected the servers to average by Marzullo interval
+  intersection. A server chooses its own interval, so it could shape which
+  servers were selected: a tight claim placed near a wide honest server's edge
+  evicted a *precise* honest server from the set, and two servers could build a
+  region of strictly greater overlap that did the same. Three servers at stock
+  defaults produced an agreed offset of 0.475 s while both honest servers
+  reported 0 s. There is now no selection step at all — the median is taken
+  over every server that passes the interval-width bound, so nothing remains
+  for a lying server to shape, and corroboration still rejects a server that
+  bridges two honest servers which genuinely disagree. The guarantee is now:
+  **a strict minority of lying servers among the counted servers can move the
+  agreed offset only within the range the honest counted servers reported.** A
+  server dropped by the interval-width bound is not counted, so dropping an
+  honest server can weaken the guarantee. `marzullo()`
+  is retained and still exported, but no longer decides the consensus.
+  **This shifts `ntp_time_offset` and `roughtime_time_offset` a second time in
+  this unreleased cycle.** On honest rounds where every server's interval
+  contains the true offset, the agreed value is unchanged. Rounds are newly
+  **rejected** in two cases: an honest server whose error exceeds its own
+  claimed uncertainty, and any round where a falseticker drags the median off
+  the honest servers' intervals. Both fail closed — no sample is emitted, and
+  staleness detection covers the gap. Note the consequence: a single lying
+  server can now deny a round that previously succeeded, at any lie in any
+  direction. The guarantee this change strengthens is on **correctness**, not
+  availability — a strict minority cannot move the offset outside the honest
+  range, but it can silence the round. Where a falseticker is present and the
+  round still succeeds, the offset moves only within the honest servers' own
+  range — for example 5.010 s becomes 5.020 s where the honest servers
+  reported 5.000 s and 5.020 s. Successful rounds now log which servers
+  backed the result at DEBUG.
 - **Closed a false-consensus attack on both consensus channels.** Each channel
   agreed its offset from the midpoint of the Marzullo intersection region.
   That region is dominated by its narrowest contributor, and interval width is
@@ -66,12 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`ntp_time_offset` and `roughtime_time_offset` values shift slightly for
   existing multi-server deployments** — median rather than region midpoint —
   and corroboration turns some borderline rounds into a consensus error
-  rather than a sample, which staleness detection then covers. Claimed
-  precision still decides *which* servers survive, and a minority of lying
-  servers can determine the agreed offset when the honest servers declare
-  differing precision — that residual is now measured and stated in both
-  specs and pinned by tests, rather than the previously-claimed strict-
-  minority guarantee, which does not hold. Neither bound is configurable
+  rather than a sample, which staleness detection then covers. Neither bound
+  is configurable
   from the command line yet; a site whose round-trip delays exceed
   `max_half_width_s` will see every server dropped and the channel go
   silent every round, caught by staleness detection rather than by a

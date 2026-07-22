@@ -304,3 +304,28 @@ class TestFalseConsensusClosed:
         assert consensus.value == pytest.approx(5.0, abs=1e-9)
         assert spread.value == pytest.approx(0.0, abs=1e-9)
         assert any("impossible" in r.getMessage() for r in caplog.records)
+
+    def test_a_successful_round_logs_which_servers_backed_it(self, caplog):
+        # "Which servers stood behind this value" is the question an operator
+        # asks when an offset looks wrong. The fixture deliberately makes
+        # backers a STRICT SUBSET of counted -- the fast-replying liar is
+        # counted in the median but its own tight interval does not contain
+        # the result, so it must not appear as a backer. A two-server fixture
+        # cannot detect this: there backers == counted, and the assertion
+        # passes even if the log reports counted twice.
+        clients = [
+            FakeClient(0.0, delay=0.4, server="honest-a"),
+            FakeClient(0.0, delay=0.4, server="honest-b"),
+            FakeClient(0.19, delay=0.002, server="fast-liar"),
+        ]
+        with caplog.at_level(logging.DEBUG):
+            MultiNtpCollector(
+                clients, min_agreement=2, time_func=lambda: 1000.0
+            ).collect()
+        debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(debug) == 1
+        message = debug[0]
+        backed_by, _, of_counted = message.partition(" of ")
+        assert "fast-liar" not in backed_by      # counted, but does not vouch
+        assert "honest-a" in backed_by and "honest-b" in backed_by
+        assert "fast-liar" in of_counted         # and it IS counted

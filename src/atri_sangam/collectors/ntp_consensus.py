@@ -1,9 +1,11 @@
 """Multi-server NTP consensus — a fault-tolerant time channel.
 
 Polls several NTP servers and agrees a robust clock offset via
-:func:`~atri_sangam.collectors.consensus.agree`: Marzullo intersection
-selects the servers telling a consistent story, and the offset is the
-median of their own reported offsets, corroborated by a quorum of them.
+:func:`~atri_sangam.collectors.consensus.agree`: every server whose interval
+half-width is within bounds is counted, the offset is the median of their own
+reported offsets, and that value must be corroborated by a quorum of them.
+No subset is selected by interval overlap — doing so let a lying server
+choose which honest servers were heard.
 
 An SNTP interval is ``offset ± delay/2``, and ``delay`` is *measured*
 round-trip time — a quantity anyone able to pace a server's replies
@@ -45,10 +47,12 @@ class MultiNtpCollector:
 
     Polls each client, agrees a robust offset via :func:`agree`, and emits
     two samples: the consensus ``ntp_time_offset`` and the inter-server
-    ``ntp_consensus_spread``. Claimed precision no longer decides how much a
-    surviving server counts — but it still decides which servers survive, and
-    a minority of falsetickers can move the consensus when the honest servers
-    declare differing precision; wide disagreement surfaces on the spread
+    ``ntp_consensus_spread``. Claimed precision no longer decides which
+    servers survive — every server past the width gate is counted, and the
+    offset is the median of their own reported offsets, corroborated by a
+    quorum of them. A strict minority of lying servers among the counted
+    servers can move the agreed offset only within the range the honest
+    counted servers reported; wide disagreement surfaces on the spread
     channel regardless.
 
     Args:
@@ -107,9 +111,9 @@ class MultiNtpCollector:
         Servers whose interval half-width exceeds ``max_half_width_s`` are
         dropped with a WARNING and counted on no channel. The inline width
         check here is deliberately redundant with the one inside
-        :func:`agree` — ``agree`` only returns survivors, never the reason a
-        source was dropped, so it cannot name the offending server. Do not
-        "simplify" this check away.
+        :func:`agree` — ``agree`` only reports the sources it counted, never
+        the reason a source was dropped, so it cannot name the offending
+        server. Do not "simplify" this check away.
         """
         offsets: list[float] = []
         sources: list[Source] = []
@@ -155,6 +159,12 @@ class MultiNtpCollector:
                 f"{len(sources)} servers responded but fewer than {self._min} "
                 f"agree on the time"
             )
+        logger.debug(
+            "NTP consensus %.6fs backed by %s of %s",
+            agreement.offset,
+            ", ".join(agreement.backers),
+            ", ".join(agreement.counted),
+        )
 
         consensus = agreement.offset
         spread = max(abs(o - consensus) for o in offsets)

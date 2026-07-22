@@ -5,14 +5,12 @@
 Provide a cryptographically-authenticated, GPS- and network-MITM-independent
 time reference. A single configured server produces `roughtime_time_offset`
 samples (verified server midpoint minus the local exchange midpoint, seconds).
-Two or more servers turn the channel into a consensus over lying or
-compromised servers whose claimed uncertainty is implausible. A server's
-signed uncertainty no longer decides how much a surviving server counts, and
-the agreed value must be corroborated by a quorum of servers whose own
-intervals contain it — but signed uncertainty still decides *which* servers
-survive, and a minority of lying servers can determine the agreed offset when
-the honest servers sign differing uncertainty. The consensus exposes
-inter-server disagreement as
+Two or more servers turn the channel into a time channel whose agreed
+`roughtime_time_offset` a minority of lying servers cannot pull outside the
+range the honest *counted* servers reported. Every server that passes the
+interval-width bound is counted equally, so claimed precision buys nothing,
+and the agreed value must be corroborated by a quorum of servers whose own
+intervals contain it. The consensus exposes inter-server disagreement as
 `roughtime_consensus_spread` and cryptographic-verification failures as
 `roughtime_verify_failures`.
 
@@ -52,27 +50,30 @@ unverified time.
 - **WHEN** the default verifier is resolved
 - **THEN** `ConfigError` is raised
 
-### Requirement: Marzullo consensus offset
+### Requirement: No responder subset is selected by interval overlap
 
 The system SHALL, given two or more configured servers, build each server's
-Marzullo interval as `[centre - half, centre + half]`, where `centre` is the
-server's signed midpoint minus the local exchange midpoint
+interval as `[centre - half, centre + half]`, where `centre` is the server's
+signed midpoint minus the local exchange midpoint
 (`(local_send_s + local_recv_s) / 2`) and `half` is the server's signed RADI
 uncertainty plus half the measured round-trip time — so a slow path widens its
-interval rather than falsely disagreeing with a fast one. The system SHALL
-intersect these intervals by Marzullo to select the set of servers that
-agree — the tightest region overlapped by at least the configured quorum of
-servers. Marzullo selects the survivors; it does not supply the agreed
-value. The agreed offset is determined as described under "RADI bound and
-corroboration close the false-quorum attack" below.
+interval rather than falsely disagreeing with a fast one. The system SHALL NOT
+select a subset of responding servers by interval intersection. Every server
+that passes the width bound is counted in the median, and a server's claimed
+precision therefore has no bearing on whether it is heard.
 
-#### Scenario: Honest servers agree
+`marzullo()` remains exported from `collectors/consensus.py` and re-exported
+from `collectors/roughtime_consensus.py`, where it has been a public import
+path since v0.1.0, but it no longer participates in agreeing an offset.
+Interval intersection selects by overlap count, and overlap count follows
+from widths the servers choose for themselves.
 
-- **GIVEN** three Roughtime servers reporting offsets within a few
-  milliseconds of each other
-- **WHEN** a consensus round runs with the default quorum
-- **THEN** the consensus offset agrees closely with all three servers'
-  offsets
+#### Scenario: A falseticker is excluded from backing the result
+
+- **GIVEN** three servers reporting offsets near 5 s and one reporting 60 s
+- **WHEN** a consensus round runs with quorum 3
+- **THEN** the consensus offset is ~5 s and the 60 s server is not among the
+  servers backing it
 
 ### Requirement: Disagreement channel
 
@@ -80,14 +81,13 @@ The system SHALL emit, alongside the consensus sample, a
 `roughtime_consensus_spread` sample equal to the maximum absolute deviation of
 any verified server's centre from the consensus, in seconds.
 
-#### Scenario: A falseticker is out-voted
+#### Scenario: A falseticker does not back the result
 
 - **GIVEN** two honest servers agreeing near 0 s and one falseticker reporting
   an offset 60 s away, all three passing verification
 - **WHEN** a consensus round runs with quorum 2
-- **THEN** the consensus offset holds near 0 s, the falseticker's interval is
-  excluded from the agreeing region, and `roughtime_consensus_spread` reflects
-  its distance from consensus
+- **THEN** the consensus offset holds near 0 s, the falseticker does not back
+  it, and `roughtime_consensus_spread` reflects its distance from consensus
 
 ### Requirement: Quorum and configuration
 
@@ -163,22 +163,19 @@ not a cryptographic failure.
 effective bound, removing a dependence on a socket timeout configured in
 another module.
 
-A server signing a near-zero radius can no longer win on claimed precision:
-the agreed offset is the median of the survivors' own offsets, so a narrow
-interval decides only whether a server is heard. A server wide enough to
-bridge two honest servers that genuinely disagree can no longer manufacture a
-quorum: the value it produces lies inside neither honest interval, so it fails
-corroboration.
+The system SHALL agree the offset in three steps: drop any server whose
+offset is not a number or whose interval half-width `radius_s + rtt / 2`
+falls outside `[0, max_half_width_s]`; take the **median of every remaining
+server's own reported offset**; and require that value to lie inside at
+least the quorum of those servers' intervals, endpoints included. If the
+last check fails the round SHALL produce no sample.
 
-As on the NTP channel, claimed precision no longer decides how much a
-surviving server counts — but it still decides **which** servers survive,
-and only survivors are counted. A liar signing a tight radius near a wide
-honest server's edge can evict that honest server from the survivor set the
-same way a fast-answering NTP liar can, so a minority of lying servers can
-determine the agreed offset when the honest servers sign differing
-uncertainty. The achievable skew is bounded by `min(max_half_width_s, the
-largest honest half-width among the responders)`, and is zero when every
-honest server signs the same uncertainty.
+A server signing a near-zero radius can no longer win on claimed precision:
+the agreed offset is the median of the counted servers' own offsets, so a
+narrow interval decides only whether a server is heard. A server wide enough
+to bridge two honest servers that genuinely disagree can no longer
+manufacture a quorum: the value it produces lies inside neither honest
+interval, so it fails corroboration.
 
 At default settings `max_half_width_s` (2.0 s) is tighter than `max_radius_s`
 (10.0 s), and since the derived half-width is never less than the signed
@@ -219,6 +216,45 @@ other what the exchange *produced*.
 - **AND** a server signing a radius above `max_radius_s`
 - **WHEN** a consensus round runs
 - **THEN** it is dropped with a WARNING and `roughtime_verify_failures` is 0
+
+### Requirement: A minority cannot move the offset outside the honest range
+
+Given the offset agreed by the three-step process in `RADI bound and
+corroboration close the false-quorum attack`, a **strict minority** of
+lying servers among the **counted** servers — those that passed the
+interval-width bound — can move the agreed offset only **within the range
+of values the honest counted servers reported**, and cannot push it outside
+that range however extreme the lie. If the width bound drops an honest
+server, the remaining honest servers may no longer be a majority of those
+counted, and the guarantee weakens accordingly.
+
+There is deliberately **no survivor-selection step**. Selecting a subset by
+interval overlap allowed a lying server to choose which honest servers were
+heard, because a server chooses its own interval and overlap count follows
+from it. Counting every server past the width bound removes that lever, and
+the median gives each server exactly one vote regardless of the precision it
+claims.
+
+This guarantee is on **correctness**, not **availability**. A strict
+minority cannot move the offset outside the honest range, but a single
+lying server can still deny the round: dragging the median off the honest
+servers' own intervals fails corroboration, and no sample is produced. That
+failure is closed — never a wrong value — and is covered by staleness
+detection like any other missing round.
+
+#### Scenario: A near-zero radius cannot evict a precise server
+
+- **GIVEN** two honest servers at 0 s signing 0.05 s and 0.5 s radii
+- **AND** one lying server at 0.95 s signing a 0.5 s radius
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the consensus offset is 0 s and `roughtime_verify_failures` is 0
+
+#### Scenario: A falseticker's influence stops at the honest range
+
+- **GIVEN** two honest servers reporting 5.00 s and 5.02 s
+- **AND** one server reporting 60 s
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the consensus offset is 5.02 s and the 60 s server does not back it
 
 ### Requirement: A dropped Roughtime server leaves no numeric trace
 
