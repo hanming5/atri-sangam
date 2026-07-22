@@ -1117,22 +1117,62 @@ no channel — a slow link is not an attack.
 ### Requirement: The guarantee holds only for a strict minority
 
 The system SHALL out-vote a **strict minority** of lying servers among the
-survivors. It SHALL NOT be represented as tolerating half or more: with two
-honest servers at 0 s and two lying servers at 0.19 s, all corroborating, the
-agreed offset is 0.095 s. This is the Byzantine bound, and it is stated here
-because this specification has twice overstated the guarantee.
+survivors, and SHALL NOT be represented as tolerating half or more.
+
+A coalition of half the survivors can move the agreed value, but only within
+bounds. To drag the median to `L/2` the coalition must claim a half-width of
+at least `L/2` — a liar claiming a tighter interval cannot vouch for the value
+it manufactured and fails corroboration. The achievable skew is therefore
+bounded by `min(honest half-width, max_half_width_s)`: **a coalition cannot
+push the consensus outside the interval the honest servers themselves
+declared.**
+
+This is the Byzantine bound. It is stated here, with its limit measured rather
+than asserted, because this specification has twice overstated the guarantee.
 
 #### Scenario: A strict minority is out-voted
 
-- **GIVEN** three honest servers at 0 s and one lying server at 0.19 s
+- **GIVEN** three honest servers at 0 s over a 0.4 s delay
+- **AND** one lying server at 0.2 s claiming a 0.2 s delay
 - **WHEN** a consensus round runs with quorum 3
 - **THEN** the consensus offset is 0 s
 
-#### Scenario: Half the servers lying is not tolerated
+#### Scenario: Half the servers lying moves the consensus
 
-- **GIVEN** two honest servers at 0 s and two lying servers at 0.19 s
+- **GIVEN** two honest servers at 0 s over a 0.4 s delay
+- **AND** two lying servers at 0.2 s over a 0.2 s delay
 - **WHEN** a consensus round runs with quorum 3
-- **THEN** the consensus offset is 0.095 s, not 0 s
+- **THEN** the consensus offset is 0.1 s, not 0 s
+
+#### Scenario: A coalition too precise to corroborate is rejected
+
+- **GIVEN** two honest servers at 0 s over a 0.4 s delay
+- **AND** two lying servers at 0.19 s over a 0.1 s delay, whose own intervals
+  do not contain the value their median would produce
+- **WHEN** a consensus round runs with quorum 3
+- **THEN** no consensus is produced
+
+### Requirement: A server dropped by the width bound leaves no numeric trace
+
+The system SHALL compute `ntp_consensus_spread` over the servers that passed
+the negative-delay and width-bound guards, not over every responder. A server
+dropped by either guard therefore does **not** appear on the spread channel:
+its only trace is a WARNING log line, which the discrepancy engine never sees.
+
+This is a deliberate trade and is recorded so it is not mistaken for an
+oversight. A dropped server degenerates to a non-responder and forfeits its
+vote, which is correct — but the width bound converts what would have been a
+loud metric anomaly into a quiet log line. An operator can see
+`ntp_consensus_spread` at zero while a server is seconds out and lying about
+its uncertainty. Channel silence from too few responders is still caught by
+staleness detection.
+
+#### Scenario: A width-dropped server does not reach the spread channel
+
+- **GIVEN** two honest servers at 5 s on 0.02 s delays
+- **AND** one server at 5.5 s on a 4.0 s delay, past the width bound
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** `ntp_consensus_spread` is 0 s, not 0.5 s
 ```
 
 Also update the **Purpose** paragraph, replacing the text added in PR #33
@@ -1183,7 +1223,17 @@ quorum: the value it produces lies inside neither honest interval, so it fails
 corroboration.
 
 As on the NTP channel, the guarantee covers a **strict minority** of lying
-servers among the survivors, not half or more.
+servers among the survivors, not half or more, with the same measured bound:
+a coalition of half the survivors cannot push the consensus outside the
+interval the honest servers themselves declared.
+
+At default settings `max_half_width_s` (2.0 s) is tighter than `max_radius_s`
+(10.0 s), and since the derived half-width is never less than the signed
+radius, the width bound rejects everything the radius bound would. The radius
+bound therefore only takes effect when an operator raises `max_half_width_s`
+above it. It is retained rather than removed because the two check
+cryptographically distinct assertions — one what the server *signed for*, the
+other what the exchange *produced*.
 
 #### Scenario: A near-zero radius does not move the consensus
 
@@ -1205,6 +1255,37 @@ servers among the survivors, not half or more.
   half-width exceeds `max_half_width_s`
 - **WHEN** a consensus round runs
 - **THEN** it is dropped with a WARNING and `roughtime_verify_failures` is 0
+
+#### Scenario: The radius bound still rejects when the width bound is relaxed
+
+- **GIVEN** `max_half_width_s` raised to 20 s, so it cannot reject anything
+- **AND** a server signing a radius above `max_radius_s`
+- **WHEN** a consensus round runs
+- **THEN** it is dropped with a WARNING and `roughtime_verify_failures` is 0
+
+### Requirement: A dropped Roughtime server leaves no numeric trace
+
+The system SHALL compute `roughtime_consensus_spread` over the servers that
+passed the negative-RTT, radius and width guards, not over every server that
+verified. A server dropped by any of those guards therefore does **not**
+appear on the spread channel, and is not counted on
+`roughtime_verify_failures` either — that channel means cryptographic failure
+and nothing else. Its only trace is a WARNING log line.
+
+This is the same deliberate trade as on the NTP channel, and it is more
+reachable here: tightening the effective bound from `max_radius_s +
+timeout_s / 2` (about 11 s) to `max_half_width_s` (2.0 s) means real servers
+will land in this path. An operator can see `roughtime_verify_failures` at
+zero and a tight spread while one server is half a second out and lying about
+its uncertainty.
+
+#### Scenario: A width-dropped server does not reach the spread channel
+
+- **GIVEN** two honest servers at 5 s signing 0.01 s radii
+- **AND** one server at 5.5 s signing a 3 s radius, past the width bound
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** `roughtime_consensus_spread` is 0 s, not 0.5 s, and
+  `roughtime_verify_failures` is 0
 ```
 
 Also update the **Purpose** paragraph, which currently says a server signing a
