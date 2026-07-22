@@ -101,6 +101,18 @@ _BANNER = (
 
 _ABOUT = "https://mambakkam.net/work/atri-sangam"
 
+# Rig Veda 5.40.9 — the verse the project is named for, and the oldest
+# surviving record of a solar eclipse. `atrayah` is PLURAL: not one sage but
+# the clan, together. Kept in Devanagari with an English rendering beneath,
+# never a transliteration standing in for the original.
+_SLOKA = """  <div class="sloka" lang="sa">
+    <p class="sloka__line">यं वै सूर्यं स्वर्भानुस्तमसाविध्यदासुरः ।</p>
+    <p class="sloka__line">अत्रयस्तमन्वविन्दन्नह्यन्ये अशक्नुवन् ॥</p>
+    <p class="sloka__gloss" lang="en">The sun, whom the Asura Svarbh&#257;nu had
+       enveloped with darkness, the Atris recovered; no others were able.</p>
+    <p class="sloka__cite" lang="en">Rig Veda 5.40.9</p>
+  </div>"""
+
 _LEDE = (
     "A GPS receiver cannot audit itself. This monitor cross-checks it against "
     "references that do not come from the sky — network time, "
@@ -180,6 +192,16 @@ def _stylesheet(pal, branded: bool = False) -> str:
  h3{{font-size:1rem;font-weight:600;margin:1.8rem 0 .4rem}}
  p{{margin:.6rem 0}}
  .lede{{font-size:1.05rem;color:{pal.muted};max-width:46rem}}
+ /* Devanagari has no glyphs in the Latin stack and falls back to a system
+    face that renders optically smaller at the same nominal size. Size it up
+    so the verse reads as the inscription it is. */
+ .sloka{{border-left:3px solid {pal.series[0]};padding:.2rem 0 .2rem 1.1rem;
+         margin:1.4rem 0 1.8rem;max-width:46rem}}
+ .sloka__line{{font-size:1.35rem;line-height:1.85;margin:0;
+               color:{pal.ink};font-family:Georgia,serif}}
+ .sloka__gloss{{margin:.7rem 0 0;color:{pal.muted};font-style:italic}}
+ .sloka__cite{{margin:.35rem 0 0;color:{pal.muted};font-size:.85rem;
+               letter-spacing:.04em}}
  .banner{{background:{pal.surface};border-left:4px solid {pal.status['warning']};
           padding:.7rem 1rem;margin:0 0 1.5rem;color:{pal.muted};
           font-size:.92rem;border-radius:0 .4rem .4rem 0}}
@@ -528,6 +550,7 @@ def export_demo(out_dir, base_url=None) -> list:
   <p class="eyebrow">Fixed-site GNSS integrity monitoring</p>
   <h1>Atri Sangam — <span class="grad">the assembly that notices
       when the sky goes dark</span></h1>
+{_SLOKA}
   <p class="lede">{_LEDE}</p>
 
   <h2>Four replays</h2>
