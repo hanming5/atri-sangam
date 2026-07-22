@@ -63,8 +63,11 @@ pollutes the drift fit.
 The runner SHALL enable the NTP channel only when one or more `--ntp-server`
 hosts are supplied: zero servers leaves NTP disabled (air-gapped), exactly one
 uses a single `NtpCollector`, and two or more use a `MultiNtpCollector`
-(Byzantine consensus). An out-of-range `--ntp-min-agreement` SHALL raise
-`ConfigError`.
+(Byzantine consensus). `--ntp-max-half-width-s` sets the upper bound on a
+server's interval half-width, `delay_s / 2` (default 1.0 s); servers past it
+are dropped with a WARNING and counted on no channel. An out-of-range
+`--ntp-min-agreement`, and a `--ntp-max-half-width-s` that is not a finite
+positive number, SHALL each raise `ConfigError`.
 
 #### Scenario: Two or more servers select consensus
 
@@ -77,6 +80,13 @@ uses a single `NtpCollector`, and two or more use a `MultiNtpCollector`
 - **GIVEN** no `--ntp-server` argument
 - **WHEN** the monitor is built
 - **THEN** no NTP collector is wired and the NTP thread does not start
+
+#### Scenario: A raised width bound admits a slow server
+
+- **GIVEN** three NTP servers, one of them on a 3.0 s round-trip delay
+- **WHEN** the runner is started with `--ntp-max-half-width-s 2.0`
+- **THEN** all three are counted in the consensus, where the 1.0 s default
+  would have dropped the slow one with a WARNING
 
 ### Requirement: Opt-in WWVB radio-time channel
 
@@ -110,12 +120,17 @@ pair by position — the Nth `--roughtime-server` uses the Nth
 accepts `HOST[:PORT]`; an explicit `:PORT` overrides `--roughtime-port`
 (default 2002) for that server only. `--roughtime-min-agreement` sets the
 consensus quorum (default: strict majority; meaningful only with two or more
-servers). `--roughtime-poll-s` (default 300) tunes the poll interval.
+servers). `--roughtime-max-half-width-s` sets the upper bound on a server's
+derived interval half-width, `radius_s + rtt / 2` (default 2.0 s, sized for
+the customary 1 s signed `RADI`); servers past it are dropped with a WARNING
+and are NOT counted as verification failures. `--roughtime-poll-s` (default
+300) tunes the poll interval.
 Configuration errors SHALL fail fast at startup, never mid-run: a
 `--roughtime-server`/`--roughtime-pubkey` count mismatch, a key that is not
 valid base64 or does not decode to 32 bytes, an unparseable `:PORT` suffix, an
-out-of-range `--roughtime-min-agreement`, and a missing `[roughtime]` extra
-(the Ed25519 verifier) SHALL each raise `ConfigError`.
+out-of-range `--roughtime-min-agreement`, a `--roughtime-max-half-width-s`
+that is not a finite positive number, and a missing `[roughtime]` extra (the
+Ed25519 verifier) SHALL each raise `ConfigError`.
 
 #### Scenario: Two or more servers select consensus
 
@@ -162,6 +177,12 @@ out-of-range `--roughtime-min-agreement`, and a missing `[roughtime]` extra
 - **GIVEN** no `--roughtime-server` argument
 - **WHEN** the monitor is built
 - **THEN** no Roughtime collector is wired and the Roughtime thread does not start
+
+#### Scenario: An invalid width bound fails at startup
+
+- **GIVEN** `--roughtime-max-half-width-s 0`
+- **WHEN** the runner starts
+- **THEN** `ConfigError` is raised before any polling begins
 
 ### Requirement: The simulator source replays in real time for the daemon
 

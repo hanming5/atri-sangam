@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`--ntp-max-half-width-s` and `--roughtime-max-half-width-s`.** The
+  interval-width bounds were constructor-only, so a site whose round-trip
+  delays exceeded them lost the entire channel — every server dropped, a
+  consensus error every round, WARNING lines and nothing else, and no remedy
+  short of editing the source. The previous consensus entry disclosed this
+  rather than fixing it; this fixes it. Both default to the collectors' own
+  values (1.0 s for NTP's `delay_s / 2`, 2.0 s for Roughtime's
+  `radius_s + rtt / 2`), so omitting them changes nothing. Raising a bound
+  widens how far one server can reach when bridging two honest servers that
+  disagree — the flags' `--help` says so. A value that is not finite and
+  positive raises `ConfigError` at startup.
 - **The daemon publishes channel state to the store.** Two new keyed tables,
   `channel_status` (the engine's own `ok`/`alarm`/`stale` verdict per channel,
   with last value, last timestamp and counts) and `channel_thresholds` (the
