@@ -809,14 +809,39 @@ class TestFalseConsensusClosed:
         # half-width exceeds max_half_width_s (2.0). Dropped as
         # implausible, and NOT counted -- a wide interval is not a
         # cryptographic failure.
+        #
+        # The wide server reports a DIFFERENT offset (5.5) on purpose. If
+        # all three agreed, the consensus would be 5.0 whether it was kept
+        # or dropped, and the test would pass with the width bound removed
+        # entirely -- which is exactly the blind spot a reviewer found in
+        # the NTP twin of this test. The spread assertion is what makes
+        # the exclusion observable: kept, it would be 0.5.
         clients = [
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
-            FakeClient(offset_s=5.0, radius_s=3.0, rtt_s=0.002),
+            FakeClient(offset_s=5.5, radius_s=3.0, rtt_s=0.002),
         ]
         c = MultiRoughtimeCollector(clients, time_func=lambda: 1000.0)
-        consensus, _, fails = c.collect()
+        consensus, spread, fails = c.collect()
         assert consensus.value == pytest.approx(5.0, abs=1e-3)
+        assert spread.value == pytest.approx(0.0, abs=1e-3)
+        assert fails.value == 0.0
+
+    def test_a_negative_rtt_server_is_left_out_of_the_spread(self):
+        # agree() would discard the inverted interval regardless, so the
+        # collector's negative-rtt guard has exactly two observable
+        # effects: the WARNING, and the server's absence from the spread
+        # channel. A wild offset of 99.0 would blow the spread open if it
+        # leaked in. Same gap the NTP review found on its twin guard.
+        clients = [
+            FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
+            FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
+            FakeClient(offset_s=99.0, radius_s=0.01, rtt_s=-1.0),
+        ]
+        c = MultiRoughtimeCollector(clients, time_func=lambda: 1000.0)
+        consensus, spread, fails = c.collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-3)
+        assert spread.value == pytest.approx(0.0, abs=1e-3)
         assert fails.value == 0.0
 
     @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
