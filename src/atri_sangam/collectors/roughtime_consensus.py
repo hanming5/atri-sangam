@@ -1,4 +1,4 @@
-"""Multi-server Roughtime consensus — a Byzantine-tolerant *verified* time channel.
+"""Multi-server Roughtime consensus — a fault-tolerant *verified* time channel.
 
 A single Roughtime server's response is signed, so it cannot be forged in
 flight — but a compromised or simply wrong server still lies unchallenged, and
