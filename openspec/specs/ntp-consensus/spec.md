@@ -2,32 +2,35 @@
 
 ## Purpose
 
-Turn several independent NTP servers into a time channel that agrees a robust
-`ntp_time_offset` and exposes inter-server disagreement as
-`ntp_consensus_spread`. A server's claimed precision no longer decides how
-much a surviving server counts, and the agreed value must be corroborated by
-a quorum of servers that vouch for it — but claimed precision still decides
-*which* servers survive, and a minority of lying servers can determine the
-agreed offset when the honest servers declare differing precision. See the
-requirement below for the measured bound.
+Turn several independent NTP servers into a time channel whose agreed
+`ntp_time_offset` a minority of lying servers cannot pull outside the range
+the honest *counted* servers reported, and expose inter-server disagreement
+as `ntp_consensus_spread`. Every responder that passes the interval-width
+bound is counted equally, so claimed precision buys nothing, and the agreed
+value must be corroborated by a quorum of servers whose own intervals contain
+it.
 
 ## Requirements
 
-### Requirement: Marzullo consensus offset
+### Requirement: No responder subset is selected by interval overlap
 
-The system SHALL build a `[offset - delay/2, offset + delay/2]` interval per
-responding server and intersect them by Marzullo to select the set of
-servers that agree — the tightest region overlapped by at least the
-configured quorum of servers — so that a falseticker whose interval misses
-that region is excluded. Marzullo selects the survivors; it does not supply
-the agreed value. The agreed offset is determined as described under
-"Agreement requires corroboration" below.
+The system SHALL NOT select a subset of responding servers by interval
+intersection. Every server that passes the width bound is counted in the
+median, and a server's claimed precision therefore has no bearing on whether
+it is heard.
 
-#### Scenario: A falseticker is excluded
+`marzullo()` remains exported from `collectors/consensus.py` and re-exported
+from `collectors/ntp_consensus.py`, where it has been a public import path
+since v0.1.0, but it no longer participates in agreeing an offset. Interval
+intersection selects by overlap count, and overlap count follows from widths
+the servers choose for themselves.
+
+#### Scenario: A falseticker is excluded from backing the result
 
 - **GIVEN** three servers reporting offsets near 5 s and one reporting 60 s
 - **WHEN** a consensus round runs with quorum 3
-- **THEN** the consensus offset is ~5 s and the 60 s server is excluded
+- **THEN** the consensus offset is ~5 s and the 60 s server is not among the
+  servers backing it
 
 ### Requirement: Disagreement channel
 
@@ -67,18 +70,18 @@ placeholder sample — channel silence is handled by staleness detection.
 
 ### Requirement: Agreement requires corroboration
 
-The system SHALL agree an offset in four steps: drop any server whose interval
-half-width `delay_s / 2` is outside `[0, max_half_width_s]` (default 1.0 s,
-configurable, `ConfigError` if not finite and positive); intersect the
-remainder by Marzullo to select survivors; take the **median of the survivors'
-own reported offsets** as the agreed value; and require that value to lie
-inside at least the quorum of survivors' intervals, endpoints included. If the
+The system SHALL agree an offset in three steps: drop any server whose
+offset is not a number or whose interval half-width `delay_s / 2` is outside
+`[0, max_half_width_s]` (default 1.0 s, configurable, `ConfigError` if not
+finite and positive); take the **median of every remaining server's own
+reported offset** as the agreed value; and require that value to lie inside
+at least the quorum of those servers' intervals, endpoints included. If the
 last check fails the round SHALL produce no sample.
 
 A server's half-width is *measured* round-trip time, which anyone able to pace
-its replies controls. It therefore decides only whether a server survives,
+its replies controls. It therefore decides only whether a server is counted,
 never how much it counts: answering quickly must not out-vote a server on a
-slow link. Corroboration additionally denies a server that overlaps two
+slow link. Corroboration additionally denies a server that bridges two
 honest servers which genuinely disagree, because the value it manufactures
 lies inside neither of theirs.
 
@@ -112,46 +115,49 @@ no channel — a slow link is not an attack.
 - **THEN** the consensus is agreed from the two honest servers and the third is
   logged at WARNING
 
-### Requirement: Survivorship, not a strict-minority bound, decides the skew
+### Requirement: A minority cannot move the offset outside the honest range
 
-The system does **not** guarantee that a strict minority of lying servers is
-out-voted. Claimed precision no longer decides how much a surviving server
-counts — but it still decides **which** servers survive, and only survivors
-are counted. A liar claiming a tight interval near a wide honest server's
-edge can make its own overlap with the tightest-count region tighter than
-that honest server's, evicting the precise honest server from the survivor
-set. The median is then taken over the remaining survivors, so the liar's
-claimed value can dominate it, and corroboration still passes because the
-remaining survivors' intervals do contain the result. A strict minority of
-lying servers — even a single one — can determine the agreed offset this way,
-provided the honest servers among the responders declare **differing**
-precision.
+The system SHALL agree an offset in three steps: drop any server whose offset
+is not a number or whose interval half-width `delay_s / 2` falls outside
+`[0, max_half_width_s]`; take the **median of every remaining server's own
+reported offset**; and require that value to lie inside at least the quorum of
+those servers' intervals, endpoints included. If the last check fails the round
+SHALL produce no sample.
 
-The achievable skew is bounded by `min(max_half_width_s, the largest honest
-half-width among the responders)` — a maximum over honest half-widths, not a
-minimum — and is **zero when every honest server declares the same
-half-width**, because there is then no tighter overlap for a liar to
-manufacture. Heterogeneous honest precision is what enables the attack, and
-running servers on diverse paths, which this collector's own docstring
-recommends for redundancy, produces exactly that.
+There is deliberately **no survivor-selection step**. Selecting a subset by
+interval overlap allowed a lying server to choose which honest servers were
+heard, because a server chooses its own interval and overlap count follows from
+it. Counting every server past the width bound removes that lever, and the
+median gives each server exactly one vote regardless of the precision it
+claims.
 
-This is the Byzantine bound. It is stated here, with its limit measured rather
-than asserted, because this specification has twice overstated the guarantee.
+The resulting guarantee: a **strict minority** of lying servers among the **counted** servers — those that passed the interval-width bound — can move the agreed offset only **within the range of values the honest counted servers reported**. If the width bound drops an honest server, the remaining honest servers may no longer be a majority of those counted, and the guarantee weakens accordingly.
+Within that set it cannot be pushed outside the honest range however extreme
+the lie.
 
-#### Scenario: A strict minority is out-voted
+#### Scenario: A liar cannot evict a precise server when precision differs
 
-- **GIVEN** three honest servers at 0 s over a 0.4 s delay
-- **AND** one lying server at 0.2 s claiming a 0.2 s delay
+- **GIVEN** one honest server at 0 s on a 0.10 s delay and one at 0 s on a
+  1.00 s delay
+- **AND** one lying server at 0.95 s on a 1.00 s delay
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the consensus offset is 0 s
+
+#### Scenario: Two liars cannot build a higher-overlap region
+
+- **GIVEN** three honest servers at 0 s with half-widths 0.01 s, 1.00 s and
+  0.02 s
+- **AND** two lying servers at 1.0125 s with 1.00 s half-widths
 - **WHEN** a consensus round runs with quorum 3
 - **THEN** the consensus offset is 0 s
 
-#### Scenario: A liar evicts a precise honest server when honest precision differs
+#### Scenario: A falseticker's influence stops at the honest range
 
-- **GIVEN** one honest server at 0 s on a 0.10 s delay and one at 0 s on a 1.00 s delay
-- **AND** one lying server at 0.95 s on a 1.00 s delay
+- **GIVEN** two honest servers reporting 5.00 s and 5.02 s
+- **AND** one server reporting 60 s
 - **WHEN** a consensus round runs with quorum 2
-- **THEN** the consensus offset is 0.475 s, because the precise honest server is
-  excluded from the survivor set and the median is taken over the remaining two
+- **THEN** the consensus offset is 5.02 s — a value an honest server reported —
+  and the 60 s server does not back the result
 
 #### Scenario: A coalition too precise to corroborate is rejected
 
