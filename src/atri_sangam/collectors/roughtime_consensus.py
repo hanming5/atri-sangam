@@ -3,11 +3,15 @@
 A single Roughtime server's response is signed, so it cannot be forged in
 flight — but a compromised or simply wrong server still lies unchallenged, and
 one unreachable server takes the channel down. Polling several servers and
-agreeing by majority reduces reliance on any single point of trust; it does
-not eliminate it. In particular, a server's signed uncertainty is bounded by
-``max_radius_s`` (see below) only to make an unbounded-radius false-quorum
-attack expensive, not to make it impossible — see
-:class:`MultiRoughtimeCollector` for the residual.
+agreeing by majority reduces reliance on any single point of trust.
+
+The false-quorum attack, where one malicious server signs an oversized
+uncertainty to bridge two honest, genuinely-disagreeing clusters, is closed:
+the derived half-width is bounded by ``max_half_width_s`` (see below), the
+agreed offset is the median of survivors' own offsets so a wide claimed
+uncertainty buys an attacker nothing, and that median must still be
+corroborated by a quorum of survivors' own intervals — which a bridging
+server, by construction, cannot satisfy.
 
 Roughtime gives consensus a better input than NTP does: each response carries
 ``RADI``, an uncertainty the server *signs for*, rather than an interval
@@ -55,12 +59,12 @@ logger = logging.getLogger(__name__)
 # seconds range. RADI arrives as an unbounded uint32 of microseconds (up to
 # ~4295s), and a server's Marzullo interval is sized directly by it -- an
 # unbounded radius would let one malicious server's interval overlap every
-# other server and manufacture a quorum that should not exist. Bounding it
-# raises the cost of that attack; it does not close it -- a radius that stays
-# under the bound can still bridge two honest, genuinely-disagreeing clusters
-# (see test_permitted_radius_can_still_bridge_documents_residual). This is
-# the documented default; operators with an unusual server population can
-# override it per instance via ``max_radius_s``.
+# other server and manufacture a quorum that should not exist. Bounding the
+# signed claim here raises the cost of that attack; max_half_width_s below
+# bounds the derived interval and, together with agree()'s median-plus-
+# corroboration gates, closes it. This is the documented default; operators
+# with an unusual server population can override it per instance via
+# ``max_radius_s``.
 DEFAULT_MAX_RADIUS_S = 10.0
 
 # Bounds the DERIVED interval, radius_s + rtt/2, where max_radius_s bounds
@@ -74,7 +78,7 @@ DEFAULT_MAX_HALF_WIDTH_S = 2.0
 class MultiRoughtimeCollector:
     """Consensus adapter over several :class:`RoughtimeClient` instances.
 
-    Polls each client, agrees a robust offset via :func:`marzullo`, and emits
+    Polls each client, agrees a robust offset via :func:`agree`, and emits
     the consensus offset, the inter-server spread, and a count of servers that
     failed cryptographic verification this round.
 
@@ -85,11 +89,11 @@ class MultiRoughtimeCollector:
             to a strict majority ``len(clients) // 2 + 1``.
         max_radius_s: Upper bound on a server's signed RADI uncertainty;
             responses claiming more are dropped as implausible. Defaults to
-            :data:`DEFAULT_MAX_RADIUS_S`. This mitigates -- it does not
-            close -- the false-quorum attack described at that constant: a
-            radius that stays under the bound can still bridge two honest
-            servers that genuinely disagree. See
-            ``test_permitted_radius_can_still_bridge_documents_residual``.
+            :data:`DEFAULT_MAX_RADIUS_S`. This bounds the *signed claim*,
+            distinct from ``max_half_width_s``, which bounds the *derived*
+            interval (``radius_s + rtt / 2``). At the documented defaults the
+            width bound is tighter and subsumes it, so ``max_radius_s`` only
+            bites when an operator raises ``max_half_width_s`` above it.
         max_half_width_s: Upper bound on the derived interval half-width,
             ``radius_s + rtt / 2``. Dropped servers are logged at WARNING and
             NOT counted as verification failures — a wide interval is not a
@@ -98,7 +102,8 @@ class MultiRoughtimeCollector:
 
     Raises:
         ConfigError: Fewer than two clients, ``min_agreement`` outside
-            ``[2, len(clients)]``, or ``max_radius_s`` not finite and positive.
+            ``[2, len(clients)]``, or ``max_radius_s`` or ``max_half_width_s``
+            not finite and positive.
     """
 
     channel = CH_ROUGHTIME_TIME

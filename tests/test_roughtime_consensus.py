@@ -197,6 +197,23 @@ class TestRadiusBound:
         assert consensus.value == pytest.approx(0.0, abs=1e-6)
         assert fails.value == 0.0
 
+    def test_radius_past_the_boundary_is_dropped_even_when_width_allows_it(self):
+        # max_half_width_s raised out of the way so max_radius_s is the ONLY
+        # thing that can reject this server. Without this, deleting the
+        # radius check entirely leaves the suite green, because the width
+        # bound absorbs every over-radius fixture.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01),
+            FakeClient(offset_s=0.0, radius_s=0.01),
+            FakeClient(offset_s=0.0, radius_s=10.5, server="over-radius"),
+        ]
+        c = MultiRoughtimeCollector(
+            clients, max_half_width_s=20.0, time_func=lambda: 1000.0
+        )
+        _, spread, fails = c.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-3)  # excluded, observably
+        assert fails.value == 0.0                            # and not a crypto failure
+
 
 class TestVerificationFailures:
     def test_failure_counted_while_majority_still_agrees(self):
@@ -310,7 +327,7 @@ class TestFalseConsensusClosed:
         with pytest.raises(RoughtimeConsensusError):
             MultiRoughtimeCollector(clients).collect()
 
-    def test_a_server_beyond_the_width_bound_is_dropped_not_counted(self):
+    def test_a_server_beyond_the_width_bound_is_dropped_not_counted(self, caplog):
         # Radius 3.0 is under max_radius_s (10.0) but its derived
         # half-width exceeds max_half_width_s (2.0). Dropped as
         # implausible, and NOT counted -- a wide interval is not a
@@ -322,16 +339,23 @@ class TestFalseConsensusClosed:
         # entirely -- which is exactly the blind spot a reviewer found in
         # the NTP twin of this test. The spread assertion is what makes
         # the exclusion observable: kept, it would be 0.5.
+        import logging
+
         clients = [
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
-            FakeClient(offset_s=5.5, radius_s=3.0, rtt_s=0.002),
+            FakeClient(offset_s=5.5, radius_s=3.0, rtt_s=0.002, server="stalled-one"),
         ]
         c = MultiRoughtimeCollector(clients, time_func=lambda: 1000.0)
-        consensus, spread, fails = c.collect()
+        with caplog.at_level(logging.WARNING):
+            consensus, spread, fails = c.collect()
         assert consensus.value == pytest.approx(5.0, abs=1e-3)
         assert spread.value == pytest.approx(0.0, abs=1e-3)
         assert fails.value == 0.0
+        assert any("stalled-one" in r.getMessage() for r in caplog.records)
+        # A wide interval is not a forged signature: ERROR is reserved for
+        # cryptographic verification failure on this channel.
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
 
     def test_a_negative_rtt_server_is_left_out_of_the_spread(self):
         # agree() would discard the inverted interval regardless, so the
@@ -349,6 +373,22 @@ class TestFalseConsensusClosed:
         assert consensus.value == pytest.approx(5.0, abs=1e-3)
         assert spread.value == pytest.approx(0.0, abs=1e-3)
         assert fails.value == 0.0
+
+    def test_the_width_bound_is_exclusive_at_the_boundary(self):
+        # half = 0.5 + 1.0/2 = exactly 1.0 == the bound, so it is KEPT
+        # (the check is `>`, exclusive, matching agree()'s inclusive
+        # `half <= max_half_s`). Nothing else holds those two in sync.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002),
+            FakeClient(offset_s=0.4, radius_s=0.5, rtt_s=1.0, server="at-bound"),
+        ]
+        c = MultiRoughtimeCollector(
+            clients, max_half_width_s=1.0, time_func=lambda: 1000.0
+        )
+        _, spread, _ = c.collect()
+        # Kept, so its 0.4 offset reaches the spread channel.
+        assert spread.value == pytest.approx(0.4, abs=1e-3)
 
     @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
     def test_max_half_width_must_be_finite_and_positive(self, bad):
