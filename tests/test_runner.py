@@ -256,6 +256,33 @@ class TestNtpWiring:
         with pytest.raises(ConfigError):
             build_monitor(args)
 
+    def test_the_max_half_width_flag_reaches_the_collector(self):
+        # The 15 builder-level tests all call _build_ntp_collector directly,
+        # so nothing covered build_monitor's call site. Deleting the argument
+        # there, or swapping it with the Roughtime one, left the whole suite
+        # green while the flag did nothing for real CLI users.
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(
+                self.BASE
+                + ["--ntp-server", "a", "--ntp-server", "b",
+                   "--ntp-max-half-width-s", "3.0"]
+            )
+        )
+        assert mon._ntp._max_half_width_s == 3.0
+        store.close()
+
+    def test_omitting_the_max_half_width_flag_leaves_the_default(self):
+        from atri_sangam.collectors.ntp_consensus import DEFAULT_MAX_HALF_WIDTH_S
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(self.BASE + ["--ntp-server", "a", "--ntp-server", "b"])
+        )
+        assert mon._ntp._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+        store.close()
+
 
 class _StubWwvbCollector:
     """WwvbCollector double: yields preset samples, then raises CollectorTimeout."""
@@ -449,6 +476,33 @@ class TestRoughtimeCli:
                                        "--roughtime-pubkey", short])
         with pytest.raises(ConfigError):
             build_monitor(args)
+
+    def test_the_max_half_width_flag_reaches_the_collector(self):
+        # Roughtime twin of TestNtpWiring's flag test: nothing exercised
+        # build_monitor's Roughtime call site, so deleting the argument there,
+        # or swapping it with the NTP one, left the whole suite green. Uses
+        # 4.0 (not the NTP test's 3.0) so a swap between the two channels
+        # goes red rather than passing by coincidence.
+        #
+        # build_monitor's Roughtime call has no verify= injection point (see
+        # _build_roughtime_collector's verify=None default), so reaching it
+        # resolves a real Ed25519 verifier via default_verify(), which needs
+        # cryptography. Matches the point-of-use guard already used by
+        # test_server_and_pubkey_wire_collector above.
+        pytest.importorskip("cryptography")
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        # Two servers, so build_monitor wires a MultiRoughtimeCollector — the
+        # single-server RoughtimeCollector has no _max_half_width_s at all.
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "a.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-server", "b.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-max-half-width-s", "4.0"]
+        ))
+        assert mon._roughtime._max_half_width_s == 4.0
+        store.close()
 
 
 class _SlowCloseWwvbCollector:
