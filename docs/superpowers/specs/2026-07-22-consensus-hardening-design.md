@@ -188,12 +188,29 @@ Closed:
 Not closed, and to be written into `openspec/specs/ntp-consensus/spec.md` and
 `openspec/specs/roughtime-time/spec.md` rather than discovered later:
 
-- **Half or more of the survivors lying breaks it.** 2 honest + 2 liars at
-  quorum 3 yields `+0.095`. This is the Byzantine bound, not a defect, but the
-  spec must say so — the previous spec's "cannot skew" overstatement is exactly
-  the failure this project has already had to correct twice.
-- **Even survivor counts** make the median the mean of the middle two, giving a
-  liar partial leverage when it also passes corroboration.
+- **Half or more of the survivors lying can move the answer — but only within
+  the honest servers' own stated uncertainty.** Corrected during
+  implementation: the first draft of this section claimed 2 honest + 2 liars
+  at offset 0.19 / half 0.05 yields `+0.095`. It does not — that round is
+  *rejected*. The figure came from a prototype run before the corroboration
+  gate existed and was never re-derived against the final rule.
+
+  What actually holds, swept exhaustively against the implementation:
+
+  - To drag the median to `L/2`, a lying coalition must claim a half-width of
+    **at least `L/2`**. Liars that claim tighter intervals cannot vouch for
+    the value they manufactured and fail corroboration. Being precise defeats
+    them — 2 honest + 2 liars at `0.2` / half `0.1` succeeds at `+0.100`; the
+    same coalition at half `0.05` is rejected.
+  - The achievable skew is therefore bounded by
+    **`min(honest half-width, max_half_s)`**, verified exact for honest
+    half-widths of 0.05, 0.2, 0.5 and 1.0 s.
+
+  So a coalition of half the survivors cannot push the consensus outside the
+  interval the honest servers themselves declared. That is a real bound, not a
+  reassuring gloss, and it is pinned by three tests.
+- **Even survivor counts** make the median the mean of the middle two, which
+  is what the coalition above exploits.
 - The design assumes an honest strict majority *among survivors*. A liar
   chooses whether to be a survivor, so it can always join.
 

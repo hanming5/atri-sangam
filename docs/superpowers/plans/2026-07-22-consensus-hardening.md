@@ -152,18 +152,57 @@ class TestAgreeDocumentedResiduals:
     docs/superpowers/specs/2026-07-22-consensus-hardening-design.md.
     """
 
-    def test_half_the_survivors_lying_still_moves_the_median(self):
-        # The Byzantine bound, not a defect. Two honest and two liars,
-        # all corroborating, and the median sits between them.
+    def test_half_the_survivors_lying_moves_the_median(self):
+        # The Byzantine bound, not a defect. Two honest at 0.0 and two
+        # liars at 0.2 claiming a 0.1 half-width: the median they
+        # manufacture is 0.1, and every source's interval contains it,
+        # so corroboration passes and the answer is wrong by 0.1.
+        sources = [
+            Source(0.0, 0.2, "honest-a"),
+            Source(0.0, 0.2, "honest-b"),
+            Source(0.2, 0.1, "liar-a"),
+            Source(0.2, 0.1, "liar-b"),
+        ]
+        result = agree(sources, quorum=3, max_half_s=1.0)
+        assert result is not None
+        assert result.offset == pytest.approx(0.1, abs=1e-9)
+
+    def test_liars_too_precise_to_back_their_own_median_are_rejected(self):
+        # Corroboration is sharper than a plain majority count. To move
+        # the median to L/2 the liars must claim a half-width of at least
+        # L/2 -- otherwise their own interval does not contain the value
+        # they manufactured, and they cannot vouch for it. Same coalition
+        # as above at half 0.05 instead of 0.1: rejected outright.
         sources = [
             Source(0.0, 0.2, "honest-a"),
             Source(0.0, 0.2, "honest-b"),
             Source(0.19, 0.05, "liar-a"),
             Source(0.19, 0.05, "liar-b"),
         ]
-        result = agree(sources, quorum=3, max_half_s=1.0)
-        assert result is not None
-        assert result.offset == pytest.approx(0.095, abs=1e-9)
+        assert agree(sources, quorum=3, max_half_s=1.0) is None
+
+    def test_a_lying_half_cannot_escape_the_honest_interval(self):
+        # The bound on that residual, swept empirically: the achievable
+        # skew is min(honest half-width, max_half_s). A coalition can
+        # never drag the answer outside the honest servers' OWN stated
+        # uncertainty. Here honest half is 0.05, so 0.05 is the ceiling
+        # no matter how the liars are placed.
+        worst = 0.0
+        for tenths in range(1, 41):
+            for hundredths in range(1, 101):
+                result = agree(
+                    [
+                        Source(0.0, 0.05, "honest-a"),
+                        Source(0.0, 0.05, "honest-b"),
+                        Source(tenths / 10.0, hundredths / 100.0, "liar-a"),
+                        Source(tenths / 10.0, hundredths / 100.0, "liar-b"),
+                    ],
+                    quorum=3,
+                    max_half_s=1.0,
+                )
+                if result is not None:
+                    worst = max(worst, abs(result.offset))
+        assert worst == pytest.approx(0.05, abs=1e-9)
 
     def test_a_strict_minority_cannot_move_the_median(self):
         # The guarantee that DOES hold, proven in the same shape so the
