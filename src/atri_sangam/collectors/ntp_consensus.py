@@ -1,9 +1,16 @@
-"""Multi-server NTP consensus — a Byzantine-tolerant time channel.
+"""Multi-server NTP consensus — a fault-tolerant time channel.
 
-Polls several NTP servers and agrees a robust clock offset via Marzullo's
-interval-intersection algorithm, so a minority of lying or malfunctioning
-servers cannot skew the result. The spread between servers is exposed as a
-second integrity signal.
+Polls several NTP servers and agrees a robust clock offset via
+:func:`~atri_sangam.collectors.consensus.agree`: Marzullo intersection
+selects the servers telling a consistent story, and the offset is the
+median of their own reported offsets, corroborated by a quorum of them.
+
+An SNTP interval is ``offset ± delay/2``, and ``delay`` is *measured*
+round-trip time — a quantity anyone able to pace a server's replies
+controls. That is why the half-width is bounded, and why it is never
+allowed to weight the result: a server that answers quickly must not
+thereby out-vote one on a slow link. The spread between servers is exposed
+as a second integrity signal.
 
 Spec: ``openspec/specs/ntp-consensus/spec.md``.
 """
@@ -11,6 +18,7 @@ Spec: ``openspec/specs/ntp-consensus/spec.md``.
 from __future__ import annotations
 
 import logging
+import math
 import time
 from typing import Callable, Sequence
 
@@ -18,31 +26,41 @@ from ..exceptions import CollectorTimeout, ConfigError, NtpConsensusError, NtpQu
 from ..models import CH_NTP_SPREAD, CH_NTP_TIME, Sample
 # Re-exported: the Marzullo core moved to the shared module, but this has been
 # its public import path since v0.1.0 — keep it working.
-from .consensus import Interval, marzullo
+from .consensus import Interval, Source, agree, marzullo
 from .ntp import SntpClient
 
 __all__ = ["Interval", "marzullo", "MultiNtpCollector"]
 
 logger = logging.getLogger(__name__)
 
+# An SNTP interval's half-width is delay/2. Real paths are far under this:
+# LAN under 10ms, WAN under 300ms, geostationary satellite around 700ms. A
+# half-width past 1.0s means a 2s round trip -- pathological, or stalled on
+# purpose to widen the interval until it bridges two honest servers.
+DEFAULT_MAX_HALF_WIDTH_S = 1.0
+
 
 class MultiNtpCollector:
     """Consensus adapter over several :class:`SntpClient` instances.
 
-    Polls each client, agrees a robust offset via :func:`marzullo`, and emits
+    Polls each client, agrees a robust offset via :func:`agree`, and emits
     two samples: the consensus ``ntp_time_offset`` and the inter-server
-    ``ntp_consensus_spread``. A minority of falsetickers cannot move the
-    consensus; wide disagreement surfaces on the spread channel.
+    ``ntp_consensus_spread``. A strict minority of falsetickers cannot move
+    the consensus; wide disagreement surfaces on the spread channel.
 
     Args:
         clients: Two or more configured SNTP clients on diverse paths.
         min_agreement: How many servers must agree for a valid round.
             Defaults to a strict majority ``len(clients) // 2 + 1``.
+        max_half_width_s: Upper bound on a server's interval half-width,
+            ``delay_s / 2``. Servers past it are dropped with a WARNING and
+            counted nowhere — a slow link is not an attack.
         time_func: Local clock used to timestamp the emitted samples.
 
     Raises:
         ConfigError: Fewer than two clients, or ``min_agreement`` outside
             ``[2, len(clients)]``.
+            ``max_half_width_s`` not finite and positive.
     """
 
     channel = CH_NTP_TIME
@@ -53,16 +71,23 @@ class MultiNtpCollector:
         clients: Sequence[SntpClient],
         *,
         min_agreement: int | None = None,
+        max_half_width_s: float = DEFAULT_MAX_HALF_WIDTH_S,
         time_func: Callable[[], float] = time.time,
     ) -> None:
         n = len(clients)
         if n < 2:
             raise ConfigError(f"consensus needs >= 2 servers, got {n}")
-        agree = n // 2 + 1 if min_agreement is None else min_agreement
-        if not 2 <= agree <= n:
-            raise ConfigError(f"min_agreement must be in [2, {n}], got {agree}")
+        quorum = n // 2 + 1 if min_agreement is None else min_agreement
+        if not 2 <= quorum <= n:
+            raise ConfigError(f"min_agreement must be in [2, {n}], got {quorum}")
+        if not math.isfinite(max_half_width_s) or max_half_width_s <= 0:
+            raise ConfigError(
+                f"max_half_width_s must be a finite positive number, "
+                f"got {max_half_width_s}"
+            )
         self._clients = list(clients)
-        self._min = agree
+        self._min = quorum
+        self._max_half_width_s = max_half_width_s
         self._time = time_func
 
     def collect(self) -> list[Sample]:
@@ -77,7 +102,7 @@ class MultiNtpCollector:
                 staleness detection covers the gap.
         """
         offsets: list[float] = []
-        intervals: list[Interval] = []
+        sources: list[Source] = []
         for client in self._clients:
             try:
                 result = client.query()
@@ -92,22 +117,33 @@ class MultiNtpCollector:
                     result.server,
                 )
                 continue
-            offsets.append(result.offset_s)
             half = result.delay_s / 2.0
-            intervals.append(Interval(result.offset_s - half, result.offset_s + half))
+            if half > self._max_half_width_s:
+                logger.warning(
+                    "NTP server %s dropped from consensus round: interval "
+                    "half-width %.6fs exceeds bound %.1fs (round-trip delay "
+                    "%.6fs)",
+                    result.server,
+                    half,
+                    self._max_half_width_s,
+                    result.delay_s,
+                )
+                continue
+            offsets.append(result.offset_s)
+            sources.append(Source(result.offset_s, half, result.server))
 
-        if len(intervals) < self._min:
+        if len(sources) < self._min:
             raise NtpConsensusError(
-                f"only {len(intervals)} NTP servers responded, need {self._min} to agree"
+                f"only {len(sources)} NTP servers responded, need {self._min} to agree"
             )
-        agreed = marzullo(intervals, self._min)
-        if agreed is None:
+        agreement = agree(sources, self._min, self._max_half_width_s)
+        if agreement is None:
             raise NtpConsensusError(
-                f"{len(intervals)} servers responded but fewer than {self._min} "
+                f"{len(sources)} servers responded but fewer than {self._min} "
                 f"agree on the time"
             )
 
-        consensus = agreed.midpoint
+        consensus = agreement.offset
         spread = max(abs(o - consensus) for o in offsets)
         now = self._time()
         return [

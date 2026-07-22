@@ -47,7 +47,8 @@ class TestResidualDetectionBand:
     caught — but only above the channel's sensitivity. These pin where the
     silence ends, so the spec's claim is measured rather than asserted. See
     the "Unbounded round-trip delay leaves a false-consensus attack open"
-    requirement in openspec/specs/ntp-consensus/spec.md.
+    "Agreement requires corroboration" requirement in
+    openspec/specs/ntp-consensus/spec.md.
     """
 
     POLL_S = 64.0
