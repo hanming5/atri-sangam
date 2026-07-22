@@ -9,7 +9,10 @@ way and then intersect them here.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from statistics import median
 from typing import Sequence
+
+__all__ = ["Agreement", "Interval", "Source", "agree", "marzullo"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,3 +63,94 @@ def marzullo(intervals: Sequence[Interval], quorum: int) -> Interval | None:
     if best < quorum or not best_intervals:
         return None
     return min(best_intervals, key=lambda iv: iv.hi - iv.lo)
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    """One server's contribution to a consensus round.
+
+    Attributes:
+        offset: The clock offset this server reports, in seconds.
+        half: Half-width of its confidence interval, in seconds. Derived
+            from measured round-trip time (NTP) or a signed radius plus
+            round-trip time (Roughtime) — in both cases a quantity the
+            server influences, which is why it is bounded and why it is
+            never allowed to weight the result.
+        label: Server identity, for logging and diagnostics.
+    """
+
+    offset: float
+    half: float
+    label: str
+
+    @property
+    def interval(self) -> Interval:
+        """The Marzullo interval this source claims."""
+        return Interval(self.offset - self.half, self.offset + self.half)
+
+
+@dataclass(frozen=True, slots=True)
+class Agreement:
+    """A successful consensus round.
+
+    Attributes:
+        offset: The agreed offset — the median of the survivors' offsets.
+        region: The intersection that selected the survivors. Retained for
+            diagnostics; it is deliberately *not* the answer.
+        survivors: Labels of the sources that reached the region.
+    """
+
+    offset: float
+    region: Interval
+    survivors: tuple[str, ...]
+
+
+def agree(
+    sources: Sequence[Source], quorum: int, max_half_s: float
+) -> Agreement | None:
+    """Agree an offset from disagreeing sources, or ``None`` if they cannot.
+
+    Three rejecting gates with a combine step between the second and third:
+
+    1. **Width bound** — drop any source whose half-width is not in
+       ``[0, max_half_s]``. Limits how far one server can reach, and keeps
+       a ``nan`` from corrupting the sweep.
+    2. **Intersection** — :func:`marzullo` over the survivors' intervals.
+    3. **Median** (combine, never rejects) — the offset is the median of the
+       survivors' *own* offsets. A narrow interval decides *whether* a source
+       survives, never *how much* it counts, so claimed precision buys an
+       attacker nothing.
+    4. **Corroboration** — the median must lie inside at least ``quorum``
+       survivors' intervals, endpoints included. A server that bridges two
+       honest servers overlaps both, but the value it manufactures lands
+       inside neither of theirs, so it cannot pass this gate.
+
+    Args:
+        sources: One entry per responding server.
+        quorum: How many must agree for the round to stand.
+        max_half_s: Upper bound on a source's interval half-width.
+
+    Returns:
+        The :class:`Agreement`, or ``None`` when no gate is satisfied. Never
+        raises — "no consensus" is a return value, and callers map it onto
+        their own exception type.
+    """
+    kept = [s for s in sources if 0.0 <= s.half <= max_half_s]
+    region = marzullo([s.interval for s in kept], quorum)
+    if region is None:
+        return None
+
+    survivors = [
+        s for s in kept if s.interval.lo <= region.hi and s.interval.hi >= region.lo
+    ]
+    offset = median([s.offset for s in survivors])
+
+    backers = sum(1 for s in survivors if s.interval.lo <= offset <= s.interval.hi)
+    if backers < quorum:
+        return None
+
+    return Agreement(
+        offset=offset,
+        region=region,
+        survivors=tuple(s.label for s in survivors),
+    )
