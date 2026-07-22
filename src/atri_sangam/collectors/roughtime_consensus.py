@@ -252,6 +252,12 @@ class MultiRoughtimeCollector:
                 f"{self._min} agree on the time",
                 samples=(fail_sample,),
             )
+        logger.debug(
+            "Roughtime consensus %.6fs backed by %s of %s",
+            agreement.offset,
+            ", ".join(agreement.backers),
+            ", ".join(agreement.counted),
+        )
 
         consensus = agreement.offset
         spread = max(abs(o - consensus) for o in offsets)

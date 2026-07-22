@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from atri_sangam.collectors.roughtime import RoughtimeResult
@@ -444,3 +446,16 @@ class TestFalseConsensusClosed:
             ).collect()
         )
         assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=1e-3)
+
+    def test_a_successful_round_logs_which_servers_backed_it(self, caplog):
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, server="rt-a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, server="rt-b"),
+        ]
+        with caplog.at_level(logging.DEBUG):
+            MultiRoughtimeCollector(clients, time_func=lambda: 1000.0).collect()
+        assert any(
+            "rt-a" in r.getMessage() and "rt-b" in r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.DEBUG
+        )

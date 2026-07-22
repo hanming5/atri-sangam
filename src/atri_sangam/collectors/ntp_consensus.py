@@ -155,6 +155,12 @@ class MultiNtpCollector:
                 f"{len(sources)} servers responded but fewer than {self._min} "
                 f"agree on the time"
             )
+        logger.debug(
+            "NTP consensus %.6fs backed by %s of %s",
+            agreement.offset,
+            ", ".join(agreement.backers),
+            ", ".join(agreement.counted),
+        )
 
         consensus = agreement.offset
         spread = max(abs(o - consensus) for o in offsets)

@@ -304,3 +304,18 @@ class TestFalseConsensusClosed:
         assert consensus.value == pytest.approx(5.0, abs=1e-9)
         assert spread.value == pytest.approx(0.0, abs=1e-9)
         assert any("impossible" in r.getMessage() for r in caplog.records)
+
+    def test_a_successful_round_logs_which_servers_backed_it(self, caplog):
+        # "Which servers stood behind this value" is the question an operator
+        # asks when an offset looks wrong, and nothing answered it before.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+        ]
+        with caplog.at_level(logging.DEBUG):
+            MultiNtpCollector(clients, time_func=lambda: 1000.0).collect()
+        assert any(
+            "good-a" in r.getMessage() and "good-b" in r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.DEBUG
+        )
