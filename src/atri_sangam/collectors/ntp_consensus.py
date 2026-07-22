@@ -100,6 +100,13 @@ class MultiNtpCollector:
             NtpConsensusError: Too few servers responded, or fewer than
                 ``min_agreement`` agree. No sample is produced — the engine's
                 staleness detection covers the gap.
+
+        Servers whose interval half-width exceeds ``max_half_width_s`` are
+        dropped with a WARNING and counted on no channel. The inline width
+        check here is deliberately redundant with the one inside
+        :func:`agree` — ``agree`` only returns survivors, never the reason a
+        source was dropped, so it cannot name the offending server. Do not
+        "simplify" this check away.
         """
         offsets: list[float] = []
         sources: list[Source] = []

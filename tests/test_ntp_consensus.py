@@ -109,7 +109,7 @@ class TestMultiNtpCollector:
         ]
         c = MultiNtpCollector(clients, time_func=lambda: 7.0)  # quorum = 2
         consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(5.01, abs=0.05)
+        assert consensus.value == pytest.approx(5.01, abs=1e-9)
         assert consensus.timestamp == 7.0
 
     def test_requires_two_servers(self):
@@ -142,7 +142,7 @@ class TestMultiNtpCollector:
         clients = [FakeClient(5.0), FakeClient(5.01), FakeClient(4.99)]
         c = MultiNtpCollector(clients, min_agreement=len(clients), time_func=lambda: 42.0)
         consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(5.0, abs=0.02)
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
         assert consensus.timestamp == 42.0
 
 
@@ -246,3 +246,46 @@ class TestFalseConsensusClosed:
         assert any("stalled-one" in r.getMessage() for r in warnings)
         # And it must not be logged at ERROR: a slow link is not an attack.
         assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+
+    def test_half_width_is_delay_over_two_and_the_bound_is_inclusive(self, caplog):
+        # Pins the FORMULA, not just the outcome. delay 2.0 -> half exactly
+        # 1.0, which equals the bound and must be KEPT (the check is `>`,
+        # exclusive). If half were delay rather than delay/2, this server
+        # would be dropped and named.
+        edge = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=2.0, server="edge"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiNtpCollector(edge, time_func=lambda: 1.0).collect()
+        assert not any("edge" in r.getMessage() for r in caplog.records)
+
+        caplog.clear()
+        # A hair over the bound must be dropped and named.
+        over = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=2.000002, server="over"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiNtpCollector(over, time_func=lambda: 1.0).collect()
+        assert any("over" in r.getMessage() for r in caplog.records)
+
+    def test_a_negative_delay_server_is_named_and_left_out_of_the_spread(self, caplog):
+        # agree() would discard the inverted interval regardless, so the
+        # collector guard's only observable effects are this WARNING and
+        # the server's absence from the spread channel. A wild offset of
+        # 99.0 would blow the spread wide open if it leaked in.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(99.0, delay=-1.0, server="impossible"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            consensus, spread = MultiNtpCollector(
+                clients, time_func=lambda: 1.0
+            ).collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        assert spread.value == pytest.approx(0.0, abs=1e-9)
+        assert any("impossible" in r.getMessage() for r in caplog.records)
