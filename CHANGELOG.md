@@ -18,8 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   values (1.0 s for NTP's `delay_s / 2`, 2.0 s for Roughtime's
   `radius_s + rtt / 2`), so omitting them changes nothing. Raising a bound
   widens how far one server can reach when bridging two honest servers that
-  disagree — the flags' `--help` says so. A value that is not finite and
-  positive raises `ConfigError` at startup.
+  disagree — the flags' `--help` says so. With two or more servers, a value
+  that is not finite and positive raises `ConfigError` at startup; with fewer
+  than two servers the flag is accepted but has no effect, since it's only
+  meaningful for the consensus collector.
 - **The daemon publishes channel state to the store.** Two new keyed tables,
   `channel_status` (the engine's own `ok`/`alarm`/`stale` verdict per channel,
   with last value, last timestamp and counts) and `channel_thresholds` (the

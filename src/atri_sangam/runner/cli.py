@@ -167,7 +167,8 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         "(default 2.0, sized for the customary 1s signed RADI). Servers past it "
         "are dropped with a WARNING and NOT counted as verification failures. "
         "Raising this widens how far one server can reach when bridging two "
-        "honest servers that disagree. Only meaningful with >= 2 servers.",
+        "honest servers that disagree — raise it only if a legitimately slow "
+        "path is silencing the channel. Only meaningful with >= 2 servers.",
     )
     p.add_argument(
         "--roughtime-poll-s", type=float, default=300.0,

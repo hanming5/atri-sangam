@@ -170,7 +170,7 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
 # Byzantine consensus: a minority of lying servers cannot pull the agreed
 # offset outside the range the honest counted servers reported, and
 # disagreement is flagged. --ntp-max-half-width-s bounds how wide a server's
-# claimed interval may be (default: 1.0 s).
+# measured interval may be (default: 1.0 s).
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --ntp-server pool.ntp.org --ntp-server time.nist.gov --ntp-server time.cloudflare.com
 
@@ -197,10 +197,12 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --roughtime-min-agreement 2
 ```
 
-Both channels bound how wide a server's claimed interval may be —
-`--ntp-max-half-width-s` (default 1.0) and `--roughtime-max-half-width-s`
-(default 2.0). Servers past the bound are dropped with a WARNING and counted
-nowhere, which is what stops one server widening its interval until it bridges
+Both channels bound how wide a server's interval may be — the *measured*
+round-trip interval for NTP (`--ntp-max-half-width-s`, default 1.0) and the
+*derived* interval, containing the server's signed `RADI`, for Roughtime
+(`--roughtime-max-half-width-s`, default 2.0). Servers past the bound are
+dropped with a WARNING and counted nowhere, which is what stops one server
+widening its interval until it bridges
 two honest servers that disagree. Raise it only if a legitimately slow path —
 a satellite or congested cellular backhaul — is silencing the channel, and
 know that raising it widens that reach proportionally.
