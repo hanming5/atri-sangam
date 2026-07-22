@@ -486,9 +486,9 @@ it. Counting every server past the width bound removes that lever, and the
 median gives each server exactly one vote regardless of the precision it
 claims.
 
-The resulting guarantee: a **strict minority** of lying servers can move the
-agreed offset only **within the range of values the honest servers themselves
-reported**. It cannot be pushed outside that range however extreme the lie.
+The resulting guarantee: a **strict minority** of lying servers among the **counted** servers — those that passed the interval-width bound — can move the agreed offset only **within the range of values the honest counted servers reported**. If the width bound drops an honest server, the remaining honest servers may no longer be a majority of those counted, and the guarantee weakens accordingly.
+Within that set it cannot be pushed outside the honest range however extreme
+the lie.
 
 #### Scenario: A liar cannot evict a precise server when precision differs
 
@@ -548,7 +548,7 @@ Then replace the **Purpose** paragraph with:
 ```markdown
 Turn several independent NTP servers into a time channel whose agreed
 `ntp_time_offset` a minority of lying servers cannot pull outside the range
-the honest servers themselves reported, and expose inter-server disagreement
+the honest *counted* servers reported, and expose inter-server disagreement
 as `ntp_consensus_spread`. Every responder that passes the interval-width
 bound is counted equally, so claimed precision buys nothing, and the agreed
 value must be corroborated by a quorum of servers whose own intervals contain
@@ -617,8 +617,10 @@ existing consensus entry:
   over every server that passes the interval-width bound, so nothing remains
   for a lying server to shape, and corroboration still rejects a server that
   bridges two honest servers which genuinely disagree. The guarantee is now:
-  **a strict minority of lying servers can move the agreed offset only within
-  the range of values the honest servers themselves reported.** `marzullo()`
+  **a strict minority of lying servers among the counted servers can move the
+  agreed offset only within the range the honest counted servers reported.** A
+  server dropped by the interval-width bound is not counted, so dropping an
+  honest server can weaken the guarantee. `marzullo()`
   is retained and still exported, but no longer decides the consensus.
   **This shifts `ntp_time_offset` and `roughtime_time_offset` a second time in
   this unreleased cycle.** On honest rounds the value is unchanged and no round

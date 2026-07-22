@@ -143,8 +143,18 @@ Measured against the implementation, not argued:
 
 The guarantee becomes statable in one sentence:
 
-> A strict minority of lying servers can move the agreed offset only within the
-> range of values the honest servers themselves reported.
+> A strict minority of lying servers **among the counted sources** can move the
+> agreed offset only within the range the honest counted sources reported.
+
+Found during Task 1 review and corrected here: the qualifier is load-bearing.
+The width bound decides who is counted, so if it drops an *honest* source the
+remaining honest sources may no longer be a majority of those counted. Measured
+counterexample — `H0(0.1703, 0.9)`, `H1(-0.3272, 1.5)`, `L0(1.9675, 1.0)` at
+`quorum=2, max_half_s=1.0`: `H1` is dropped for width, `kept` is `{H0, L0}`,
+and the offset is `+1.0689` — 0.90 s outside what the honest servers reported.
+One liar of three responders. Not a regression; the shipped rule returns the
+same value. But the guarantee is over the counted set, not the responders, and
+must be stated that way.
 
 A falseticker at 60 s, 6 s or 5.5 s all produce `5.020` against an honest span
 of `[5.000, 5.020]` — capped by the honest values however extreme the lie. That
