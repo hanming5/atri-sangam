@@ -8,13 +8,16 @@ agreeing by majority reduces reliance on any single point of trust.
 The false-quorum attack, where one malicious server signs an oversized
 uncertainty to bridge two honest, genuinely-disagreeing clusters, is closed:
 the derived half-width is bounded by ``max_half_width_s`` (see below), the
-agreed offset is the median of survivors' own offsets so a wide claimed
-uncertainty cannot outweigh a fellow survivor, and that median must still be
-corroborated by a quorum of survivors' own intervals — which a bridging
-server, by construction, cannot satisfy. A *tight* claimed uncertainty is a
-different story: it still decides which servers survive the Marzullo
-intersection, and a liar signing a near-zero radius near a wide honest
-server's edge can evict that honest server from the survivor set.
+agreed offset is the median of every counted server's own offset so a wide
+claimed uncertainty cannot outweigh a fellow server, and that median must
+still be corroborated by a quorum of counted servers' own intervals — which
+a bridging server, by construction, cannot satisfy.
+
+A *tight* claimed uncertainty once mattered too: it decided which servers
+survived a Marzullo intersection, so a liar signing a near-zero radius near
+a wide honest server's edge could evict that honest server. That selection
+step is gone — every server past the width bound is counted — so a signed
+radius no longer buys a seat or costs an honest server theirs.
 
 Roughtime gives consensus a better input than NTP does: each response carries
 ``RADI``, an uncertainty the server *signs for*, rather than an interval

@@ -1,9 +1,11 @@
 """Multi-server NTP consensus — a fault-tolerant time channel.
 
 Polls several NTP servers and agrees a robust clock offset via
-:func:`~atri_sangam.collectors.consensus.agree`: Marzullo intersection
-selects the servers telling a consistent story, and the offset is the
-median of their own reported offsets, corroborated by a quorum of them.
+:func:`~atri_sangam.collectors.consensus.agree`: every server whose interval
+half-width is within bounds is counted, the offset is the median of their own
+reported offsets, and that value must be corroborated by a quorum of them.
+No subset is selected by interval overlap — doing so let a lying server
+choose which honest servers were heard.
 
 An SNTP interval is ``offset ± delay/2``, and ``delay`` is *measured*
 round-trip time — a quantity anyone able to pace a server's replies
