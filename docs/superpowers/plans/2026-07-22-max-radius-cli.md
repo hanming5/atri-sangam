@@ -368,10 +368,11 @@ WARNING and are NOT counted as verification failures. A
 `--roughtime-max-radius-s` that is not a finite positive number SHALL raise
 `ConfigError`, with two or more servers configured.
 
-Where `max_half_width_s` exceeds `max_radius_s` the system SHALL log a WARNING
-at startup naming both values, because the radius check rejects first and the
-wider width bound cannot take effect. That configuration is useless rather
-than invalid and SHALL NOT raise.
+A `max_half_width_s` greater than `max_radius_s` is a coherent configuration,
+not an error: the width bound also governs the round-trip term, which the
+radius bound never constrains. A server signing a 9 s radius on a 20 s path
+has a 19 s half-width — inside the radius bound, outside a 10 s width bound —
+so raising the width bound above the radius bound does take effect.
 
 There is no NTP counterpart. An NTP interval's half-width is `delay_s / 2`,
 derived wholly from measured round-trip time; there is no signed claim to
@@ -403,8 +404,7 @@ example. Extend that passage:
 `--roughtime-max-radius-s` (default 10.0) bounds the server's *signed* RADI
 uncertainty. A server must clear **both** bounds, so raising
 `--roughtime-max-half-width-s` above 10 s does nothing on its own — a slow or
-unusually cautious server needs both raised. The channel warns at startup if the width bound exceeds the radius
-bound, since that combination cannot take effect.
+unusually cautious server needs both raised.
 ```
 
 Verify with `grep -n "max-radius-s" README.md` that it appears.
@@ -422,10 +422,7 @@ Under `## [Unreleased]` → `### Added`, beside the `max-half-width-s` entry:
   server signing a 12 s radius was still dropped, with a WARNING naming a bound
   the operator had no way to change. Both are now reachable, and they stay
   independent: raising one never implicitly raises the other, because one
-  bounds what a server *signed for* and the other what the exchange *produced*.
-  Configuring a width bound above the radius bound now logs a WARNING at
-  startup — that combination is useless rather than invalid, so it does not
-  refuse to start. There is no NTP counterpart because NTP has no signed
+  bounds what a server *signed for* and the other what the exchange *produced*. There is no NTP counterpart because NTP has no signed
   radius.
 ```
 
