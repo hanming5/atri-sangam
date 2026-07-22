@@ -41,13 +41,13 @@ class TestSensitivity:
 
 
 class TestResidualDetectionBand:
-    """How much of the unbounded-delay skew this channel actually catches.
+    """Where the spread channel's CUSUM sensitivity begins.
 
-    A skew produced by that attack shows up on ntp_consensus_spread, so it is
-    caught — but only above the channel's sensitivity. These pin where the
-    silence ends, so the spec's claim is measured rather than asserted. See
-    the "Unbounded round-trip delay leaves a false-consensus attack open"
-    requirement in openspec/specs/ntp-consensus/spec.md.
+    A skew a surviving liar manufactures shows up on ntp_consensus_spread, so
+    it is caught — but only above the channel's sensitivity. These pin where
+    the silence ends, so the spec's claim is measured rather than asserted.
+    See the "Agreement requires corroboration" requirement in
+    openspec/specs/ntp-consensus/spec.md.
     """
 
     POLL_S = 64.0

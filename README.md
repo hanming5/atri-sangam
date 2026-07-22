@@ -167,7 +167,8 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --wwvb-gpio-chip /dev/gpiochip0 --wwvb-gpio-line 17   # add --wwvb-gpio-invert if needed
 
 # Add an independent NTP time channel (opt-in). Two or more servers turn on
-# Byzantine consensus: a minority of lying servers is out-voted and flagged.
+# Byzantine consensus: claimed precision decides only which servers survive,
+# never how much a surviving one counts, and disagreement is flagged.
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --ntp-server pool.ntp.org --ntp-server time.nist.gov --ntp-server time.cloudflare.com
 
@@ -275,10 +276,11 @@ Every page states that it is a recorded replay of simulated data.
    transformer, so wiring it to any transport is a few lines.
 3. **Add NTP.** `SntpClient("pool.ntp.org")` + `NtpCollector` gives you a
    single network time channel. For spoof resistance, wire several clients
-   into a `MultiNtpCollector`: it agrees a Byzantine-tolerant consensus
-   offset (Marzullo interval intersection) and emits an `ntp_consensus_spread`
-   integrity channel so a minority of lying servers is both out-voted and
-   flagged.
+   into a `MultiNtpCollector`: it agrees a consensus by Marzullo interval
+   intersection, where claimed precision decides only which servers survive
+   and never how much a surviving one counts, and emits an
+   `ntp_consensus_spread` integrity channel so disagreement is flagged even
+   when a round still reaches quorum.
 4. **Tune thresholds.** Defaults are sane for a consumer receiver with open
    sky; use the simulator to red-team your own settings:
    a `TimeWalk(rate_s_per_s=...)` you care about should alarm, `Clean()`

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from atri_sangam.collectors.ntp import NtpResult
@@ -107,7 +109,7 @@ class TestMultiNtpCollector:
         ]
         c = MultiNtpCollector(clients, time_func=lambda: 7.0)  # quorum = 2
         consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(5.01, abs=0.05)
+        assert consensus.value == pytest.approx(5.01, abs=1e-9)
         assert consensus.timestamp == 7.0
 
     def test_requires_two_servers(self):
@@ -140,60 +142,165 @@ class TestMultiNtpCollector:
         clients = [FakeClient(5.0), FakeClient(5.01), FakeClient(4.99)]
         c = MultiNtpCollector(clients, min_agreement=len(clients), time_func=lambda: 42.0)
         consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(5.0, abs=0.02)
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
         assert consensus.timestamp == 42.0
 
 
-class TestUnboundedDelayResidual:
-    """Pins the documented false-consensus attack the delay term leaves open.
+class TestFalseConsensusClosed:
+    """The two attacks PR #33 documented, now closed.
 
-    Interval half-width is `delay_s / 2`, and `delay_s` is the *measured*
-    round-trip time — controllable by anyone who can pace a server's replies,
-    with no key or signature involved. These tests assert the weakness as it
-    actually behaves, so that any future bound on the delay term turns them
-    RED rather than passing silently. See the "Unbounded round-trip delay
-    leaves a false-consensus attack open" requirement in
-    openspec/specs/ntp-consensus/spec.md.
+    This class replaces TestUnboundedDelayResidual, which asserted the
+    same scenarios produced a wrong answer. Those tests were written to
+    turn RED when the weakness was fixed, and they did.
     """
 
-    def test_a_fast_replying_server_moves_the_consensus(self):
-        # THE ATTACK. Marzullo selects the *tightest* qualifying region, so a
-        # liar that answers quickly (0.002s measured RTT => a ±0.001s interval)
-        # while claiming an offset inside the honest servers' wide ±0.2s
-        # intervals wins outright. Both honest servers report 0.0; consensus
-        # lands on the liar's 0.19 anyway.
+    def test_a_fast_replying_server_no_longer_moves_the_consensus(self):
+        # Was: consensus landed on the liar's 0.19. Now the median of the
+        # survivors' own offsets ignores its claimed precision.
         honest = [FakeClient(0.0, delay=0.4), FakeClient(0.0, delay=0.4)]
         liar = FakeClient(0.19, delay=0.002)
         c = MultiNtpCollector([*honest, liar], time_func=lambda: 1000.0)
         consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(0.19, abs=1e-6)  # NOT 0.0
-        assert spread.value == pytest.approx(0.19, abs=1e-6)
+        assert consensus.value == pytest.approx(0.0, abs=1e-9)
+        # The liar stays visible on the integrity channel even when outvoted.
+        assert spread.value == pytest.approx(0.19, abs=1e-9)
 
-    def test_an_offset_outside_every_honest_interval_is_still_excluded(self):
-        # The bound on that attack: the liar must land *inside* the honest
-        # intervals. At 0.45 it misses [-0.2, +0.2] entirely and is excluded,
-        # so the achievable skew is limited by the honest servers' own delay.
-        honest = [FakeClient(0.0, delay=0.4), FakeClient(0.0, delay=0.4)]
-        liar = FakeClient(0.45, delay=0.002)
-        c = MultiNtpCollector([*honest, liar], time_func=lambda: 1000.0)
-        consensus, spread = c.collect()
-        assert consensus.value == pytest.approx(0.0, abs=1e-6)
-        assert spread.value == pytest.approx(0.45, abs=1e-6)
-
-    def test_a_stalled_reply_manufactures_a_quorum(self):
-        # Two honest servers 0.3s apart over tight 0.02s delays overlap
-        # nowhere: the correct outcome is a loud NtpConsensusError.
+    def test_a_stalled_reply_no_longer_manufactures_a_quorum(self):
+        # Two honest servers 0.3s apart overlap nowhere; the correct
+        # outcome is an error, with or without the staller present.
         honest = [FakeClient(0.0, delay=0.02), FakeClient(0.3, delay=0.02)]
         with pytest.raises(NtpConsensusError):
             MultiNtpCollector(list(honest)).collect()
-
-        # A third server that merely STALLS its reply widens its own interval
-        # to ±0.5s, bridges the two, and converts that safe failure into a
-        # confident answer. Which honest server wins is a marzullo tie-break
-        # detail; that a sample is produced at all is the security defect.
         staller = FakeClient(0.15, delay=1.0)
+        with pytest.raises(NtpConsensusError):
+            MultiNtpCollector([*honest, staller]).collect()
+
+    def test_a_narrow_bridge_is_also_rejected(self):
+        # Corroboration is gap-independent, which a width bound alone
+        # could never achieve.
+        honest = [FakeClient(0.0, delay=0.01), FakeClient(0.06, delay=0.01)]
+        staller = FakeClient(0.03, delay=1.0)
+        with pytest.raises(NtpConsensusError):
+            MultiNtpCollector([*honest, staller]).collect()
+
+    def test_a_server_beyond_the_width_bound_is_dropped(self):
+        # delay 4.0s -> half 2.0s, past the 1.0s default bound. The two
+        # honest servers still form a quorum.
+        clients = [
+            FakeClient(5.0, delay=0.02),
+            FakeClient(5.0, delay=0.02),
+            FakeClient(5.0, delay=4.0),
+        ]
+        c = MultiNtpCollector(clients, time_func=lambda: 1000.0)
+        consensus, _ = c.collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+
+    def test_a_width_dropped_server_does_not_reach_the_spread_channel(self):
+        # Matches the spec scenario. With identical offsets the consensus is
+        # 5.0 either way, so the spread assertion is what observes the
+        # exclusion: kept, this server would put it at 0.5.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.5, delay=4.0, server="stalled-one"),
+        ]
         consensus, spread = MultiNtpCollector(
-            [*honest, staller], time_func=lambda: 1000.0
+            clients, time_func=lambda: 1000.0
         ).collect()
-        assert consensus.channel == CH_NTP_TIME
-        assert spread.value == pytest.approx(0.3, abs=1e-6)
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        assert spread.value == pytest.approx(0.0, abs=1e-9)
+
+    def test_max_half_width_must_be_finite_and_positive(self):
+        for bad in (0.0, -1.0, float("inf"), float("nan")):
+            with pytest.raises(ConfigError):
+                MultiNtpCollector(
+                    [FakeClient(5.0), FakeClient(5.0)], max_half_width_s=bad
+                )
+
+    def test_the_configured_quorum_governs_corroboration(self):
+        # Two honest servers at 0.0 on slow links, plus a fast-replying
+        # liar at 0.19. The median is 0.0, which only the two honest
+        # servers' intervals contain -- the liar's tight [0.189, 0.191]
+        # does not. So exactly 2 sources corroborate.
+        #
+        # At min_agreement=3 that is not enough and the round must fail.
+        # If the collector ever passed a hardcoded quorum instead of the
+        # configured one, this would wrongly succeed, and a site asking
+        # for 3-server agreement would silently get 2.
+        clients = [
+            FakeClient(0.0, delay=0.4),
+            FakeClient(0.0, delay=0.4),
+            FakeClient(0.19, delay=0.002),
+        ]
+        with pytest.raises(NtpConsensusError):
+            MultiNtpCollector(clients, min_agreement=3).collect()
+
+        # Same servers, quorum 2: two backers are enough, and the liar's
+        # claimed precision still buys it nothing.
+        consensus, _ = MultiNtpCollector(
+            clients, min_agreement=2, time_func=lambda: 1000.0
+        ).collect()
+        assert consensus.value == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_width_drop_names_the_server_at_warning(self, caplog):
+        # agree() would exclude this server anyway, so the ONLY observable
+        # effect of the collector's inline width check is this log line.
+        # Without an assertion on it, the operator-facing signal that a
+        # specific server is being ignored can be deleted silently.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=4.0, server="stalled-one"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            consensus, _ = MultiNtpCollector(
+                clients, time_func=lambda: 1000.0
+            ).collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("stalled-one" in r.getMessage() for r in warnings)
+        # And it must not be logged at ERROR: a slow link is not an attack.
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+
+    def test_half_width_is_delay_over_two_and_the_bound_is_inclusive(self, caplog):
+        # Pins the FORMULA, not just the outcome. delay 2.0 -> half exactly
+        # 1.0, which equals the bound and must be KEPT (the check is `>`,
+        # exclusive). If half were delay rather than delay/2, this server
+        # would be dropped and named.
+        edge = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=2.0, server="edge"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiNtpCollector(edge, time_func=lambda: 1.0).collect()
+        assert not any("edge" in r.getMessage() for r in caplog.records)
+
+        caplog.clear()
+        # A hair over the bound must be dropped and named.
+        over = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(5.0, delay=2.000002, server="over"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiNtpCollector(over, time_func=lambda: 1.0).collect()
+        assert any("over" in r.getMessage() for r in caplog.records)
+
+    def test_a_negative_delay_server_is_named_and_left_out_of_the_spread(self, caplog):
+        # agree() would discard the inverted interval regardless, so the
+        # collector guard's only observable effects are this WARNING and
+        # the server's absence from the spread channel. A wild offset of
+        # 99.0 would blow the spread wide open if it leaked in.
+        clients = [
+            FakeClient(5.0, delay=0.02, server="good-a"),
+            FakeClient(5.0, delay=0.02, server="good-b"),
+            FakeClient(99.0, delay=-1.0, server="impossible"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            consensus, spread = MultiNtpCollector(
+                clients, time_func=lambda: 1.0
+            ).collect()
+        assert consensus.value == pytest.approx(5.0, abs=1e-9)
+        assert spread.value == pytest.approx(0.0, abs=1e-9)
+        assert any("impossible" in r.getMessage() for r in caplog.records)

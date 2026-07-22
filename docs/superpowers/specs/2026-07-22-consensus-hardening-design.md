@@ -180,22 +180,64 @@ when the channel produces output.
 
 Closed:
 
-- **Attack 1, skew.** A strict minority of survivors cannot move the median.
-  Verified: 2 honest + 1 liar → `0.0`; 3 honest + 1 liar → `0.0`.
+- **Attack 1, skew, among fixed survivors.** Once the survivor set is fixed,
+  claimed precision cannot move the median further than the survivors' own
+  offsets allow — it decides only whether a source counts, not how much.
 - **Attack 2, bridging.** Closed at any gap width by corroboration. Verified:
   `0.3 s` and `0.06 s` gaps both correctly produce no consensus.
 
-Not closed, and to be written into `openspec/specs/ntp-consensus/spec.md` and
-`openspec/specs/roughtime-time/spec.md` rather than discovered later:
+Not closed, and written into `openspec/specs/ntp-consensus/spec.md` and
+`openspec/specs/roughtime-time/spec.md` rather than left only here (a whole-
+branch review, recorded in `.superpowers/sdd/progress.md`, caught this the
+same way the `+0.095` figure below was caught — by re-deriving against the
+real code rather than trusting an earlier draft):
 
-- **Half or more of the survivors lying breaks it.** 2 honest + 2 liars at
-  quorum 3 yields `+0.095`. This is the Byzantine bound, not a defect, but the
-  spec must say so — the previous spec's "cannot skew" overstatement is exactly
-  the failure this project has already had to correct twice.
-- **Even survivor counts** make the median the mean of the middle two, giving a
-  liar partial leverage when it also passes corroboration.
+- **A minority of lying servers — even one — can determine the agreed offset
+  when the honest servers declare differing precision, by evicting a precise
+  honest server from the survivor set.** `marzullo()` returns the *tightest*
+  max-count region, and survivors are those overlapping it. A liar placed
+  near a *wide* honest server's edge can make `liar ∩ honest-wide` tighter
+  than `honest-precise ∩ honest-wide`, evicting `honest-precise` from the
+  survivor set entirely — its offset then plays no part in the median. This
+  is a strict minority, not "half the survivors": one liar among two honest
+  servers with different declared precision suffices. Verified against the
+  implementation: `honest-lan(0.0, half 0.05)`, `honest-wan(0.0, half 0.50)`,
+  `liar(0.95, half 0.50)`, quorum 2 → offset `0.475`, survivors
+  `(honest-wan, liar)`, `honest-lan` evicted.
+
+  The earlier draft of this section claimed 2 honest + 2 liars at offset
+  0.19 / half 0.05 yields `+0.095`; that round is in fact *rejected*, because
+  it held both honest half-widths equal, which makes eviction impossible by
+  construction and was never re-derived against the final rule. Sweeping
+  with equal honest half-widths is exactly the case that cannot manufacture
+  this attack — heterogeneous honest precision is what enables it, and this
+  collector's own recommendation to run "servers on diverse paths" produces
+  exactly that.
+
+  What actually holds, swept exhaustively against the implementation:
+
+  - The achievable skew is bounded by **`min(max_half_s, the LARGEST honest
+    half-width among the responders)`** — a *maximum* over honest
+    half-widths, not a minimum. Measured exact: honest halves `[0.05, 0.3]`
+    → `0.300`; `[0.05, 0.7]` → `0.700`; `[0.2, 0.4]` → `0.400`;
+    `[0.01, 1.0]` → `1.000` (capped by `max_half_s`).
+  - **When every honest server declares the same half-width, the attack does
+    not work at all** — worst skew swept to exactly `0.000` for
+    `[0.05, 0.05]`, `[0.1, 0.1]`, `[0.5, 0.5]`. There is then no tighter
+    overlap for a liar to manufacture, so a coalition of half the survivors
+    (holding honest precision equal) is still correctly bounded to the
+    honest servers' shared half-width, as this section originally described
+    — that half of the analysis was sound; only the strict-minority claim
+    above it was not.
+
+  This is a real, measured residual, not a reassuring gloss, and it is
+  pinned by tests.
+- **Even survivor counts** make the median the mean of the middle two, which
+  a same-precision coalition of half the survivors can still exploit within
+  the shared-half-width bound above.
 - The design assumes an honest strict majority *among survivors*. A liar
-  chooses whether to be a survivor, so it can always join.
+  chooses whether to be a survivor, so it can always join — and, per the
+  residual above, can sometimes remove an honest one too.
 
 ## Error handling
 
