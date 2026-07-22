@@ -9,15 +9,32 @@ numbers stop agreeing: jamming, spoofing, or plain outage.
 
 ## The name
 
-**Atri** (अत्रि) is the Vedic sage whom the Rig Veda (5.40) credits with
-restoring the Sun during the eclipse of Svarbhanu — tradition remembers him
-as the one who understood what was happening when the sky's most trusted
-reference suddenly went dark, and knew it would return. **Sangam** (சங்கம்)
-is confluence and assembly: rivers meeting, and the classical Tamil
-academies where independent voices reached consensus by collective
-judgment. That is this system's architecture — a sangam of independent
-channels deliberating over what the sky and the clocks are really saying,
-presided over by Atri's kind of vigilance.
+> यं वै सूर्यं स्वर्भानुस्तमसाविध्यदासुरः ।
+> अत्रयस्तमन्वविन्दन्नह्यन्ये अशक्नुवन् ॥
+>
+> *The sun, whom the Asura Svarbhānu had enveloped with darkness,*
+> *the Atris recovered; no others were able.*
+>
+> — Rig Veda 5.40.9
+
+**Atri** (अत्रि) is the Vedic sage whose clan the Rig Veda credits with
+recovering the Sun during the eclipse of Svarbhanu — the ones who understood
+what was happening when the sky's most trusted reference suddenly went dark,
+and knew it would return. The hymn is among the oldest surviving records of
+a solar eclipse anywhere; it *observes* one, and makes no attempt to predict
+it. Note that 5.40.9 says **अत्रयः**, *atrayaḥ* — plural. Not one sage but
+the Atris, together. The preceding verse credits the recovery to a *fourth*
+invocation, तुरीयेण ब्रह्मणा, after three had not resolved it.
+
+**Sangam** (சங்கம்) is confluence and assembly: rivers meeting, and the
+classical Tamil academies where independent voices reached consensus by
+collective judgment.
+
+The two halves say the same thing. This system is a sangam of independent
+channels — GPS, NTP, Roughtime, local-clock holdover, celestial prediction —
+deliberating over what the sky and the clocks are really saying, on the
+principle the verse already states: no single reference recovers the truth
+alone.
 
 Atri Sangam does not replace GPS precision (GPS is nanoseconds; radio time
 is milliseconds; celestial observation is seconds). Its mission is
