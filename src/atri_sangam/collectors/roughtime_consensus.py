@@ -99,9 +99,17 @@ class MultiRoughtimeCollector:
             responses claiming more are dropped as implausible. Defaults to
             :data:`DEFAULT_MAX_RADIUS_S`. This bounds the *signed claim*,
             distinct from ``max_half_width_s``, which bounds the *derived*
-            interval (``radius_s + rtt / 2``). At the documented defaults the
-            width bound is tighter and subsumes it, so ``max_radius_s`` only
-            bites when an operator raises ``max_half_width_s`` above it.
+            interval (``radius_s + rtt / 2``) and therefore also governs the
+            round-trip-time term, which this bound never sees. At the
+            documented defaults the width bound is tighter and subsumes it,
+            so ``max_radius_s`` is the redundant one there; raising
+            ``max_half_width_s`` above ``max_radius_s`` is a coherent policy
+            for tolerating a slower path, not a dead configuration. A server
+            must still pass *both* gates, so raising ``max_half_width_s``
+            alone can never admit a server whose signed radius exceeds
+            ``max_radius_s`` — both must be raised. The radius gate runs
+            first in :meth:`collect`, which decides only *which* WARNING is
+            emitted for a server that fails both.
         max_half_width_s: Upper bound on the derived interval half-width,
             ``radius_s + rtt / 2``. Dropped servers are logged at WARNING and
             NOT counted as verification failures — a wide interval is not a

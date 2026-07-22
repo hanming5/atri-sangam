@@ -171,6 +171,19 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         "path is silencing the channel. Only meaningful with >= 2 servers.",
     )
     p.add_argument(
+        "--roughtime-max-radius-s",
+        type=float,
+        default=None,
+        metavar="SECONDS",
+        help="upper bound on a server's SIGNED RADI uncertainty (default 10.0). "
+        "A server must pass both this bound and --roughtime-max-half-width-s, so "
+        "raising the width bound alone cannot admit a server past this one — "
+        "both must be raised. This bound is checked first, so it determines "
+        "which WARNING is logged for a server that fails both. Dropped servers "
+        "are logged at WARNING and are NOT counted as verification failures — a "
+        "wide claim is not a forged signature. Only meaningful with >= 2 servers.",
+    )
+    p.add_argument(
         "--roughtime-poll-s", type=float, default=300.0,
         help="seconds between Roughtime polls (default 300; keep it gentle)",
     )
@@ -252,6 +265,7 @@ def _build_roughtime_collector(
     min_agreement: int | None,
     verify=None,
     max_half_width_s: float | None = None,
+    max_radius_s: float | None = None,
 ):
     """Pick the Roughtime collector by server count: 0 -> off, 1 -> single, >=2 -> consensus.
 
@@ -274,9 +288,9 @@ def _build_roughtime_collector(
 
     Raises:
         ConfigError: Mismatched server/key counts; a non-base64 or non-32-byte
-            key; an unparseable port; an invalid quorum or ``max_half_width_s``;
-            or (when ``verify`` is not supplied) the [roughtime] extra
-            (Ed25519 verifier) is unavailable.
+            key; an unparseable port; an invalid quorum, ``max_half_width_s``,
+            or ``max_radius_s``; or (when ``verify`` is not supplied) the
+            [roughtime] extra (Ed25519 verifier) is unavailable.
     """
     servers = servers or []
     pubkeys = pubkeys or []
@@ -305,6 +319,8 @@ def _build_roughtime_collector(
     kwargs = {"min_agreement": min_agreement}
     if max_half_width_s is not None:
         kwargs["max_half_width_s"] = max_half_width_s
+    if max_radius_s is not None:
+        kwargs["max_radius_s"] = max_radius_s
     return MultiRoughtimeCollector(clients, **kwargs)
 
 
@@ -399,6 +415,7 @@ def build_monitor(args: argparse.Namespace) -> tuple[Monitor, Store]:
         args.roughtime_port,
         args.roughtime_min_agreement,
         max_half_width_s=args.roughtime_max_half_width_s,
+        max_radius_s=args.roughtime_max_radius_s,
     )
     config = RunnerConfig(
         ntp_poll_s=args.ntp_poll_s,

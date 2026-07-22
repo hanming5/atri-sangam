@@ -465,3 +465,64 @@ class TestFalseConsensusClosed:
         assert "rt-liar" not in backed_by  # counted, but does not vouch
         assert "rt-honest-a" in backed_by and "rt-honest-b" in backed_by
         assert "rt-liar" in of_counted     # and it IS counted
+
+
+class TestMaxRadiusBoundFromTheCli:
+    def _fakes(self):
+        # The third server signs a 12s radius: past the 10.0s default, and
+        # past it BEFORE the width check ever runs. Its offset differs from
+        # the others on purpose -- with identical offsets the consensus is
+        # 0.0 whether it is counted or dropped, and the test observes nothing.
+        return [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+            FakeClient(offset_s=0.5, radius_s=12.0, rtt_s=0.002, server="wide"),
+        ]
+
+    def test_a_server_must_clear_both_bounds(self):
+        # THE POINT OF THE FLAG. At defaults the wide server is dropped.
+        # Raising ONLY the width bound changes nothing: a server must clear
+        # BOTH bounds, and this one's signed 12s radius still exceeds the
+        # 10s radius bound. Both must be raised.
+        at_defaults = MultiRoughtimeCollector(self._fakes(), time_func=lambda: 1000.0)
+        _, spread, fails = at_defaults.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-3)
+        assert fails.value == 0.0
+
+        width_only = MultiRoughtimeCollector(
+            self._fakes(), max_half_width_s=20.0, time_func=lambda: 1000.0
+        )
+        _, spread, fails = width_only.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-3)  # still dropped
+
+        both = MultiRoughtimeCollector(
+            self._fakes(), max_radius_s=15.0, max_half_width_s=20.0,
+            time_func=lambda: 1000.0,
+        )
+        _, spread, fails = both.collect()
+        assert spread.value == pytest.approx(0.5, abs=1e-3)  # now counted
+        assert fails.value == 0.0  # and never a verification failure
+
+    def test_a_server_failing_both_bounds_is_reported_by_radius(self, caplog):
+        # Pins the ordering claim published in cli.py's help text,
+        # openspec/specs/runner/spec.md and the MultiRoughtimeCollector
+        # docstring: the radius gate runs before the width gate, so it
+        # decides which WARNING an operator sees for a server that fails
+        # both. This server signs a 12s radius (past the 10.0s radius
+        # default) AND has a 20s rtt, giving half = 12 + 10 = 22s (also past
+        # the 2.0s width default) -- so it fails both gates simultaneously.
+        # If the radius block ever moved after the width block, this test
+        # would go RED because the logged message would name "half-width"
+        # instead.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+            FakeClient(offset_s=0.5, radius_s=12.0, rtt_s=20.0, server="both-fail"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiRoughtimeCollector(clients, time_func=lambda: 1000.0).collect()
+        [record] = [
+            r for r in caplog.records if "both-fail" in r.getMessage()
+        ]
+        assert "implausible radius" in record.getMessage()
+        assert "half-width" not in record.getMessage()

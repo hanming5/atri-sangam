@@ -132,22 +132,40 @@ consensus quorum (default: strict majority; meaningful only with two or more
 servers). `--roughtime-max-half-width-s` sets the upper bound on a server's
 derived interval half-width, `radius_s + rtt / 2` (default 2.0 s, sized for
 the customary 1 s signed `RADI`); servers past it are dropped with a WARNING
-and are NOT counted as verification failures. A server's signed `radius_s` is
-separately capped at `max_radius_s` (default 10.0 s, no CLI flag), and that
-check runs before the half-width check; a server signing a radius past it is
-dropped with a different WARNING regardless of `--roughtime-max-half-width-s`,
-so raising the flag past roughly `max_radius_s + rtt / 2` buys nothing.
+and are NOT counted as verification failures.
+
+`--roughtime-max-radius-s` sets the upper bound on a server's **signed** RADI
+uncertainty (default 10.0 s). A server must pass **both** bounds, so raising
+`--roughtime-max-half-width-s` alone cannot admit a server whose signed radius
+exceeds `max_radius_s` — both must be raised. The radius check runs first, so
+it determines *which* WARNING an operator sees in the log. Servers dropped by
+either bound are logged at WARNING and are NOT counted as verification
+failures. A `--roughtime-max-radius-s` that is not a finite positive number
+SHALL raise `ConfigError`, with two or more servers configured.
+
+A `max_half_width_s` greater than `max_radius_s` is a coherent configuration,
+not an error: the width bound also governs the round-trip term, which the
+radius bound never constrains. A server signing a 9 s radius on a 20 s path
+has a 19 s half-width — inside the radius bound, outside a 10 s width bound —
+so raising the width bound above the radius bound does take effect.
+
+There is no NTP counterpart. An NTP interval's half-width is `delay_s / 2`,
+derived wholly from measured round-trip time; there is no signed claim to
+bound. This asymmetry between the two channels is correct rather than an
+omission.
+
 `--roughtime-poll-s` (default 300) tunes the poll interval.
 Configuration errors SHALL fail fast at startup, never mid-run: a
 `--roughtime-server`/`--roughtime-pubkey` count mismatch, a key that is not
 valid base64 or does not decode to 32 bytes, an unparseable `:PORT` suffix,
 and a missing `[roughtime]` extra (the Ed25519 verifier) SHALL each raise
 `ConfigError` regardless of server count. With two or more servers, an
-out-of-range `--roughtime-min-agreement`, and a `--roughtime-max-half-width-s`
-that is not a finite positive number, SHALL each additionally raise
-`ConfigError`; with fewer than two servers both flags are accepted but have
-no effect, since `--roughtime-min-agreement` and `--roughtime-max-half-width-s`
-are only meaningful for a `MultiRoughtimeCollector`.
+out-of-range `--roughtime-min-agreement`, a `--roughtime-max-half-width-s`,
+and a `--roughtime-max-radius-s` that is not a finite positive number, SHALL
+each additionally raise `ConfigError`; with fewer than two servers all three
+flags are accepted but have no effect, since `--roughtime-min-agreement`,
+`--roughtime-max-half-width-s` and `--roughtime-max-radius-s` are only
+meaningful for a `MultiRoughtimeCollector`.
 
 #### Scenario: Two or more servers select consensus
 
@@ -208,6 +226,17 @@ are only meaningful for a `MultiRoughtimeCollector`.
 - **GIVEN** two Roughtime servers
 - **WHEN** the runner starts with `--roughtime-max-half-width-s 0`
 - **THEN** `ConfigError` is raised before any polling begins
+
+#### Scenario: A server must clear both bounds
+
+- **GIVEN** two honest Roughtime servers and one signing a 12 s radius
+- **AND** `--roughtime-max-half-width-s 20` with the radius bound left at its
+  10 s default
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the 12 s server is still dropped, because it must clear both bounds,
+  and `roughtime_consensus_spread` is 0 s
+- **AND** adding `--roughtime-max-radius-s 15` counts it, giving a spread of
+  0.5 s
 
 ### Requirement: The simulator source replays in real time for the daemon
 
