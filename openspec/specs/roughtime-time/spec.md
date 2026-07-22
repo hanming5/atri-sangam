@@ -7,9 +7,10 @@ time reference. A single configured server produces `roughtime_time_offset`
 samples (verified server midpoint minus the local exchange midpoint, seconds).
 Two or more servers turn the channel into a consensus that out-votes a
 minority of lying or compromised servers whose claimed uncertainty is
-implausible. A server signing a large-but-permitted uncertainty can still skew
-the result — see the RADI bound mitigates, but does not close, a false-quorum
-attack requirement below. The consensus exposes inter-server disagreement as
+implausible. A server's signed uncertainty decides only whether it is heard,
+never how much it counts, and the agreed value must be corroborated by a
+quorum of servers whose own intervals contain it. The consensus exposes
+inter-server disagreement as
 `roughtime_consensus_spread` and cryptographic-verification failures as
 `roughtime_verify_failures`.
 
@@ -56,17 +57,20 @@ Marzullo interval as `[centre - half, centre + half]`, where `centre` is the
 server's signed midpoint minus the local exchange midpoint
 (`(local_send_s + local_recv_s) / 2`) and `half` is the server's signed RADI
 uncertainty plus half the measured round-trip time — so a slow path widens its
-interval rather than falsely disagreeing with a fast one. The consensus offset
-SHALL be the midpoint of the tightest region overlapped by at least the
-configured quorum of servers.
+interval rather than falsely disagreeing with a fast one. The system SHALL
+intersect these intervals by Marzullo to select the set of servers that
+agree — the tightest region overlapped by at least the configured quorum of
+servers. Marzullo selects the survivors; it does not supply the agreed
+value. The agreed offset is determined as described under "RADI bound and
+corroboration close the false-quorum attack" below.
 
 #### Scenario: Honest servers agree
 
 - **GIVEN** three Roughtime servers reporting offsets within a few
   milliseconds of each other
 - **WHEN** a consensus round runs with the default quorum
-- **THEN** the consensus offset is the intersected midpoint of all three
-  servers' intervals
+- **THEN** the consensus offset agrees closely with all three servers'
+  offsets
 
 ### Requirement: Disagreement channel
 
@@ -143,40 +147,91 @@ logged.
 - **THEN** `RoughtimeConsensusError` is raised with no offset or spread
   sample, and its carried samples include `roughtime_verify_failures` at 3
 
-### Requirement: RADI bound mitigates, but does not close, a false-quorum attack
+### Requirement: RADI bound and corroboration close the false-quorum attack
 
 The system SHALL reject (drop, log at WARNING) any server whose signed RADI
-radius exceeds `max_radius_s` (a finite positive number, default 10.0 s,
-configurable per instance; a non-finite or non-positive value SHALL raise
-`ConfigError`). This bounds — but does not eliminate — a single malicious
-server's ability to widen its interval enough to overlap every honest server
-and manufacture a quorum that should not exist: a radius that stays under the
-bound can still bridge two honest servers that genuinely disagree. The
-liar's own centre still contributes to `roughtime_consensus_spread`, so the
-false consensus is accompanied by a spread alarm rather than silence *only
-when the bridged disagreement exceeds the spread channel's alarm threshold*.
-For a bridged disagreement below that threshold, the false consensus is
-silent: no alarm accompanies the wrong offset.
+radius exceeds `max_radius_s` (finite and positive, default 10.0 s), and
+separately any server whose derived interval half-width `radius_s + rtt / 2`
+exceeds `max_half_width_s` (finite and positive, default 2.0 s). Neither
+rejection SHALL be counted on `roughtime_verify_failures` — a wide interval is
+not a cryptographic failure.
 
-#### Scenario: A permitted radius still bridges two disagreeing honest servers past the alarm threshold
+`max_radius_s` bounds the *signed claim*; `max_half_width_s` bounds the
+*derived interval*. The latter replaces `max_radius_s + timeout_s / 2` as the
+effective bound, removing a dependence on a socket timeout configured in
+another module.
 
-- **GIVEN** two honest servers disagreeing by several seconds and a third
-  server whose radius is under `max_radius_s` but wide enough to pairwise
-  overlap both
-- **WHEN** a consensus round runs at quorum 2
-- **THEN** `collect()` returns a confident — and wrong — consensus offset, but
-  `roughtime_consensus_spread` is far past its alarm threshold, so the false
-  consensus is not silent
+A server signing a near-zero radius can no longer win on claimed precision:
+the agreed offset is the median of the survivors' own offsets, so a narrow
+interval decides only whether a server is heard. A server wide enough to
+bridge two honest servers that genuinely disagree can no longer manufacture a
+quorum: the value it produces lies inside neither honest interval, so it fails
+corroboration.
 
-#### Scenario: A permitted radius bridges two disagreeing honest servers below the alarm threshold
+As on the NTP channel, the guarantee covers a **strict minority** of lying
+servers among the survivors, not half or more, with the same measured bound:
+a coalition of half the survivors cannot push the consensus outside the
+interval the honest servers themselves declared.
 
-- **GIVEN** two honest servers disagreeing by less than the spread channel's
-  alarm threshold and a third server whose radius is under `max_radius_s`
-  but wide enough to pairwise overlap both
-- **WHEN** a consensus round runs at quorum 2
-- **THEN** `collect()` returns a confident — and wrong — consensus offset, and
-  `roughtime_consensus_spread` stays below its alarm threshold, so the false
-  consensus is silent
+At default settings `max_half_width_s` (2.0 s) is tighter than `max_radius_s`
+(10.0 s), and since the derived half-width is never less than the signed
+radius, the width bound rejects everything the radius bound would. The radius
+bound therefore only takes effect when an operator raises `max_half_width_s`
+above it. It is retained rather than removed because the two check
+cryptographically distinct assertions — one what the server *signed for*, the
+other what the exchange *produced*.
+
+#### Scenario: A near-zero radius does not move the consensus
+
+- **GIVEN** two honest servers at 0 s signing a 0.2 s radius
+- **AND** one server at 0.19 s signing a 0 s radius
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** the consensus offset is 0 s and `roughtime_verify_failures` is 0
+
+#### Scenario: A wide server cannot bridge two disagreeing servers
+
+- **GIVEN** two honest servers 0.3 s apart signing 0.01 s radii
+- **AND** one server between them signing a 0.5 s radius
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** `RoughtimeConsensusError` is raised and no offset is produced
+
+#### Scenario: A server past the width bound is dropped, not counted
+
+- **GIVEN** a server whose radius is under `max_radius_s` but whose derived
+  half-width exceeds `max_half_width_s`
+- **WHEN** a consensus round runs
+- **THEN** it is dropped with a WARNING and `roughtime_verify_failures` is 0
+
+#### Scenario: The radius bound still rejects when the width bound is relaxed
+
+- **GIVEN** `max_half_width_s` raised to 20 s, so it cannot reject anything
+- **AND** a server signing a radius above `max_radius_s`
+- **WHEN** a consensus round runs
+- **THEN** it is dropped with a WARNING and `roughtime_verify_failures` is 0
+
+### Requirement: A dropped Roughtime server leaves no numeric trace
+
+The system SHALL compute `roughtime_consensus_spread` over the servers that
+passed the negative-RTT, radius and width guards, not over every server that
+verified. A server dropped by any of those guards therefore does **not**
+appear on the spread channel, and is not counted on
+`roughtime_verify_failures` either — that channel means cryptographic failure
+and nothing else. Its only trace is a WARNING log line.
+
+This is the same deliberate trade as on the NTP channel, and it is more
+reachable here: tightening the effective bound from `max_radius_s +
+timeout_s / 2` (about 11 s) to `max_half_width_s` (2.0 s) means real servers
+will land in this path. An operator can see `roughtime_verify_failures` at
+zero and a tight spread while one server is half a second out and lying about
+its uncertainty.
+
+#### Scenario: A width-dropped server does not reach the spread channel
+
+- **GIVEN** two honest servers at 5 s signing 0.01 s radii
+- **AND** one server at 5.5 s signing a 3 s radius, past the width bound
+- **WHEN** a consensus round runs with quorum 2
+- **THEN** `roughtime_consensus_spread` is 0 s, not 0.5 s, and
+  `roughtime_verify_failures` is 0
 
 ### Requirement: Single-server configuration remains supported
 

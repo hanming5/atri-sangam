@@ -44,24 +44,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Corrected an overstated security guarantee in the NTP consensus spec.**
-  `openspec/specs/ntp-consensus/spec.md` claimed the channel was
-  "Byzantine-tolerant" and that a minority of lying servers "cannot skew" the
-  agreed offset. Neither holds. An interval's half-width is `delay_s / 2`,
-  where `delay_s` is the client's *measured* round-trip time — a quantity
-  anyone able to pace a server's replies controls, with no key or signature
-  involved. Because Marzullo selects the *tightest* qualifying region, a
-  server that answers quickly while claiming an offset inside the honest
-  servers' wider intervals wins outright and moves the consensus; separately,
-  a server that stalls its reply widens its own interval until it bridges
-  honest servers that genuinely disagree, turning a safe `NtpConsensusError`
-  into a confident answer. Both are now documented, with the bound on each
-  (skew is limited by the honest servers' own delay; a sustained skew is
-  caught by CUSUM above the `k = 0.05 s` slack, and is silent at or below it)
-  and pinned by tests. **No behaviour changed** — the code is as it was; the
-  documentation now matches it. This is the NTP analogue of the Roughtime
-  `max_radius_s` residual, and is strictly weaker: Roughtime at least bounds
-  its signed radius term.
+- **Closed a false-consensus attack on both consensus channels.** Each channel
+  agreed its offset from the midpoint of the Marzullo intersection region.
+  That region is dominated by its narrowest contributor, and interval width is
+  a self-reported precision claim — measured round-trip time for NTP, a signed
+  `RADI` for Roughtime — so a server that answered quickly, or signed a
+  near-zero radius, while claiming an offset inside the honest servers' wider
+  intervals won outright and moved the consensus. Separately, a server that
+  stalled its reply widened its own interval until it bridged two honest
+  servers that genuinely disagreed, turning a correct `NtpConsensusError` into
+  a confident answer. Both are now closed: the agreed offset is the **median
+  of the surviving servers' own reported offsets**, so claimed precision
+  decides only whether a server is heard and never how much it counts; and
+  that offset must be **corroborated** by at least a quorum of survivors whose
+  own intervals contain it, which a bridging server cannot satisfy. Interval
+  half-widths are additionally bounded — 1.0 s for NTP (`max_half_width_s`),
+  2.0 s for Roughtime — with servers past the bound logged at WARNING and
+  counted on no channel. For Roughtime this replaces `max_radius_s +
+  timeout_s / 2` as the effective width bound, removing a dependence on a
+  socket timeout configured in another module; `max_radius_s` remains a check
+  on the signed claim. **`ntp_time_offset` and `roughtime_time_offset` values
+  shift slightly for existing multi-server deployments** — median rather than
+  region midpoint — and corroboration turns some borderline rounds into a
+  consensus error rather than a sample, which staleness detection then covers.
+  The guarantee covers a strict minority of lying servers, not half or more;
+  that boundary is now stated in both specs and pinned by tests.
 - **Threshold bands are centred on each channel's target, not on zero.** The
   step rule is `abs(value - target) > threshold` and the target is not always
   zero — C/N₀ spread targets 6 dB-Hz — so the dashboard drew that band around
