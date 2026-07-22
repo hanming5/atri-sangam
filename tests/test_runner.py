@@ -13,7 +13,7 @@ from atri_sangam.collectors.gps import GpsSampleFactory
 from atri_sangam.collectors.holdover import HoldoverModel
 from atri_sangam.config import MonitorConfig, SiteConfig
 from atri_sangam.discrepancy.engine import DiscrepancyEngine
-from atri_sangam.exceptions import CollectorTimeout
+from atri_sangam.exceptions import CollectorTimeout, ConfigError
 from atri_sangam.models import CH_GPS_TIME, CH_NTP_TIME, CH_HOLDOVER, Sample
 from atri_sangam.runner.config import RunnerConfig
 from atri_sangam.runner.monitor import Monitor
@@ -214,6 +214,31 @@ class TestCli:
         with pytest.raises(ConfigError):
             build_monitor(args)
 
+    def test_help_documents_both_max_half_width_flags(self, capsys):
+        # The help text is this branch's entire risk disclosure -- nothing
+        # else pins the stated defaults or the bridging "raise it only if"
+        # guidance shared by both flags. Either help string could be deleted,
+        # or its stated default changed to a wrong number, with the rest of
+        # the suite green.
+        from atri_sangam.runner.cli import build_args
+
+        with pytest.raises(SystemExit) as exc_info:
+            build_args(["--help"])
+        assert exc_info.value.code == 0
+        help_text = capsys.readouterr().out
+        # argparse wraps help text to terminal width, so a phrase can be
+        # split across lines by whitespace (including a newline). Collapse
+        # all whitespace runs to a single space before matching, so the
+        # assertions don't depend on the terminal width pytest happens to
+        # run under.
+        normalized = " ".join(help_text.split())
+
+        assert "--ntp-max-half-width-s" in normalized
+        assert "--roughtime-max-half-width-s" in normalized
+        assert "default 1.0" in normalized
+        assert "default 2.0" in normalized
+        assert normalized.count("raise it only if a legitimately slow") == 2
+
 
 class TestNtpWiring:
     BASE = ["--source", "sim", "--scenario", "clean", "--lat", "51.5",
@@ -255,6 +280,33 @@ class TestNtpWiring:
         )
         with pytest.raises(ConfigError):
             build_monitor(args)
+
+    def test_the_max_half_width_flag_reaches_the_collector(self):
+        # The 15 builder-level tests all call _build_ntp_collector directly,
+        # so nothing covered build_monitor's call site. Deleting the argument
+        # there, or swapping it with the Roughtime one, left the whole suite
+        # green while the flag did nothing for real CLI users.
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(
+                self.BASE
+                + ["--ntp-server", "a", "--ntp-server", "b",
+                   "--ntp-max-half-width-s", "3.0"]
+            )
+        )
+        assert mon._ntp._max_half_width_s == 3.0
+        store.close()
+
+    def test_omitting_the_max_half_width_flag_leaves_the_default(self):
+        from atri_sangam.collectors.ntp_consensus import DEFAULT_MAX_HALF_WIDTH_S
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(
+            build_args(self.BASE + ["--ntp-server", "a", "--ntp-server", "b"])
+        )
+        assert mon._ntp._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+        store.close()
 
 
 class _StubWwvbCollector:
@@ -450,6 +502,62 @@ class TestRoughtimeCli:
         with pytest.raises(ConfigError):
             build_monitor(args)
 
+    def test_the_max_half_width_flag_reaches_the_collector(self, monkeypatch):
+        # Roughtime twin of TestNtpWiring's flag test: nothing exercised
+        # build_monitor's Roughtime call site, so deleting the argument there,
+        # or swapping it with the NTP one, left the whole suite green. Uses
+        # 4.0 (not the NTP test's 3.0) so a swap between the two channels
+        # goes red rather than passing by coincidence.
+        #
+        # build_monitor's Roughtime call has no verify= injection point (see
+        # _build_roughtime_collector's verify=None default): it resolves a
+        # verifier itself via a function-local import of default_verify().
+        # Monkeypatching that module attribute stands in for a real Ed25519
+        # verifier, so this test runs without the optional [roughtime] extra
+        # (and therefore under CI, which doesn't install it).
+        monkeypatch.setattr(
+            "atri_sangam.collectors.roughtime_ed25519.default_verify",
+            lambda: (lambda *_: True),
+        )
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        # Two servers, so build_monitor wires a MultiRoughtimeCollector — the
+        # single-server RoughtimeCollector has no _max_half_width_s at all.
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "a.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-server", "b.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-max-half-width-s", "4.0"]
+        ))
+        assert mon._roughtime._max_half_width_s == 4.0
+        store.close()
+
+    def test_omitting_the_flag_leaves_the_collector_default(self, monkeypatch):
+        # Roughtime twin of TestNtpWiring's omission test: the design's
+        # central property (each default is stated once, in the collector)
+        # was tested for NTP and untested for Roughtime — a CLI default of
+        # 1.0 instead of 2.0 left the whole suite green. Goes through
+        # build_args -> build_monitor with the flag absent, matching the NTP
+        # test's route rather than calling _build_roughtime_collector directly.
+        monkeypatch.setattr(
+            "atri_sangam.collectors.roughtime_ed25519.default_verify",
+            lambda: (lambda *_: True),
+        )
+        from atri_sangam.collectors.roughtime_consensus import DEFAULT_MAX_HALF_WIDTH_S
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        # Two servers, so build_monitor wires a MultiRoughtimeCollector — the
+        # single-server RoughtimeCollector has no _max_half_width_s at all.
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "a.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-server", "b.example.org",
+                         "--roughtime-pubkey", self.KEY]
+        ))
+        assert mon._roughtime._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+        store.close()
+
 
 class _SlowCloseWwvbCollector:
     """WwvbCollector double whose close() would block for a long time.
@@ -595,3 +703,68 @@ class TestStatePublishing:
         assert published.step_target == expected.step.target
         assert published.step_target != 0.0
         assert published.step_threshold == expected.step.threshold
+
+
+class TestNtpMaxHalfWidthFlag:
+    """The CLI can raise or lower the interval-width bound.
+
+    Without this, a site whose round-trip delays exceed the built-in 1.0s
+    bound loses the whole channel: every server dropped, a consensus error
+    every round, and no remedy short of editing the source.
+    """
+
+    def _fakes(self):
+        # The third server's 3.0s delay gives a 1.5s half-width, past the
+        # 1.0s default but inside a raised 2.0s bound. Its offset differs
+        # from the others on purpose: with identical offsets the consensus
+        # would be 5.0 whether it was counted or dropped, and the test would
+        # observe nothing.
+        from test_ntp_consensus import FakeClient
+
+        return [
+            FakeClient(5.0, delay=0.02, server="fast-a"),
+            FakeClient(5.0, delay=0.02, server="fast-b"),
+            FakeClient(5.5, delay=3.0, server="slow"),
+        ]
+
+    def test_omitting_the_flag_leaves_the_collector_default(self):
+        from atri_sangam.collectors.ntp_consensus import DEFAULT_MAX_HALF_WIDTH_S
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        collector = _build_ntp_collector(["a.example", "b.example"], None)
+        assert collector._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
+
+    def test_the_flag_changes_which_servers_are_counted(self):
+        # The assertion that matters. Checking the attribute alone would pass
+        # against a collector that stores the value and ignores it.
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        at_default = _build_ntp_collector(["a.example", "b.example", "c.example"], None)
+        at_default._clients = self._fakes()
+        at_default._time = lambda: 1000.0
+        _, spread = at_default.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-9)  # slow server dropped
+
+        raised = _build_ntp_collector(
+            ["a.example", "b.example", "c.example"], None, max_half_width_s=2.0
+        )
+        raised._clients = self._fakes()
+        raised._time = lambda: 1000.0
+        _, spread = raised.collect()
+        assert spread.value == pytest.approx(0.5, abs=1e-9)  # slow server counted
+
+    @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
+    def test_an_invalid_bound_fails_at_startup(self, bad):
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        with pytest.raises(ConfigError):
+            _build_ntp_collector(["a.example", "b.example"], None, max_half_width_s=bad)
+
+    def test_a_single_server_ignores_the_flag(self):
+        # One server builds the single-server collector, which performs no
+        # intersection and has no width bound. Same as --ntp-min-agreement.
+        from atri_sangam.collectors.ntp import NtpCollector
+        from atri_sangam.runner.cli import _build_ntp_collector
+
+        collector = _build_ntp_collector(["only.example"], None, max_half_width_s=9.0)
+        assert isinstance(collector, NtpCollector)

@@ -169,7 +169,8 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
 # Add an independent NTP time channel (opt-in). Two or more servers turn on
 # Byzantine consensus: a minority of lying servers cannot pull the agreed
 # offset outside the range the honest counted servers reported, and
-# disagreement is flagged.
+# disagreement is flagged. --ntp-max-half-width-s bounds how wide a server's
+# measured interval may be (default: 1.0 s).
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --ntp-server pool.ntp.org --ntp-server time.nist.gov --ntp-server time.cloudflare.com
 
@@ -186,7 +187,8 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
 # as multi-NTP above. --roughtime-server and --roughtime-pubkey are both
 # repeatable and pair by position; HOST:PORT overrides --roughtime-port for
 # just that server; --roughtime-min-agreement sets the quorum (default: strict
-# majority).
+# majority); --roughtime-max-half-width-s bounds how wide a server's derived
+# interval may be (default: 2.0 s).
 atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --roughtime-server roughtime.cloudflare.com \
     --roughtime-pubkey gD63hSj3ScS+wuOeGrubXlq35N1c5Lby/S+T7MNTjxo= \
@@ -194,6 +196,16 @@ atri-sangam-run --source gpsd --lat <LAT> --lon <LON> \
     --roughtime-pubkey <second-server-base64-pubkey> \
     --roughtime-min-agreement 2
 ```
+
+Both channels bound how wide a server's interval may be — the *measured*
+round-trip interval for NTP (`--ntp-max-half-width-s`, default 1.0) and the
+*derived* interval, containing the server's signed `RADI`, for Roughtime
+(`--roughtime-max-half-width-s`, default 2.0). Servers past the bound are
+dropped with a WARNING and counted nowhere, which is what stops one server
+widening its interval until it bridges
+two honest servers that disagree. Raise it only if a legitimately slow path —
+a satellite or congested cellular backhaul — is silencing the channel, and
+know that raising it widens that reach proportionally.
 
 The monitor runs one thread per source/collector behind a single lock, derives
 holdover from the GPS time offset, and persists samples + alarms to a pluggable
