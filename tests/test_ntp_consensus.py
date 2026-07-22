@@ -142,3 +142,58 @@ class TestMultiNtpCollector:
         consensus, spread = c.collect()
         assert consensus.value == pytest.approx(5.0, abs=0.02)
         assert consensus.timestamp == 42.0
+
+
+class TestUnboundedDelayResidual:
+    """Pins the documented false-consensus attack the delay term leaves open.
+
+    Interval half-width is `delay_s / 2`, and `delay_s` is the *measured*
+    round-trip time — controllable by anyone who can pace a server's replies,
+    with no key or signature involved. These tests assert the weakness as it
+    actually behaves, so that any future bound on the delay term turns them
+    RED rather than passing silently. See the "Unbounded round-trip delay
+    leaves a false-consensus attack open" requirement in
+    openspec/specs/ntp-consensus/spec.md.
+    """
+
+    def test_a_fast_replying_server_moves_the_consensus(self):
+        # THE ATTACK. Marzullo selects the *tightest* qualifying region, so a
+        # liar that answers quickly (0.002s measured RTT => a ±0.001s interval)
+        # while claiming an offset inside the honest servers' wide ±0.2s
+        # intervals wins outright. Both honest servers report 0.0; consensus
+        # lands on the liar's 0.19 anyway.
+        honest = [FakeClient(0.0, delay=0.4), FakeClient(0.0, delay=0.4)]
+        liar = FakeClient(0.19, delay=0.002)
+        c = MultiNtpCollector([*honest, liar], time_func=lambda: 1000.0)
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(0.19, abs=1e-6)  # NOT 0.0
+        assert spread.value == pytest.approx(0.19, abs=1e-6)
+
+    def test_an_offset_outside_every_honest_interval_is_still_excluded(self):
+        # The bound on that attack: the liar must land *inside* the honest
+        # intervals. At 0.45 it misses [-0.2, +0.2] entirely and is excluded,
+        # so the achievable skew is limited by the honest servers' own delay.
+        honest = [FakeClient(0.0, delay=0.4), FakeClient(0.0, delay=0.4)]
+        liar = FakeClient(0.45, delay=0.002)
+        c = MultiNtpCollector([*honest, liar], time_func=lambda: 1000.0)
+        consensus, spread = c.collect()
+        assert consensus.value == pytest.approx(0.0, abs=1e-6)
+        assert spread.value == pytest.approx(0.45, abs=1e-6)
+
+    def test_a_stalled_reply_manufactures_a_quorum(self):
+        # Two honest servers 0.3s apart over tight 0.02s delays overlap
+        # nowhere: the correct outcome is a loud NtpConsensusError.
+        honest = [FakeClient(0.0, delay=0.02), FakeClient(0.3, delay=0.02)]
+        with pytest.raises(NtpConsensusError):
+            MultiNtpCollector(list(honest)).collect()
+
+        # A third server that merely STALLS its reply widens its own interval
+        # to ±0.5s, bridges the two, and converts that safe failure into a
+        # confident answer. Which honest server wins is a marzullo tie-break
+        # detail; that a sample is produced at all is the security defect.
+        staller = FakeClient(0.15, delay=1.0)
+        consensus, spread = MultiNtpCollector(
+            [*honest, staller], time_func=lambda: 1000.0
+        ).collect()
+        assert consensus.channel == CH_NTP_TIME
+        assert spread.value == pytest.approx(0.3, abs=1e-6)
