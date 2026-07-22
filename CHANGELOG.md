@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8] — 2026-07-22
+
 ### Added
 
 - **`--ntp-max-half-width-s` and `--roughtime-max-half-width-s`.** The
@@ -68,65 +70,50 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Closed the survivor-eviction residual left open by the previous consensus
-  fix.** That fix selected the servers to average by Marzullo interval
-  intersection. A server chooses its own interval, so it could shape which
-  servers were selected: a tight claim placed near a wide honest server's edge
-  evicted a *precise* honest server from the set, and two servers could build a
-  region of strictly greater overlap that did the same. Three servers at stock
-  defaults produced an agreed offset of 0.475 s while both honest servers
-  reported 0 s. There is now no selection step at all — the median is taken
-  over every server that passes the interval-width bound, so nothing remains
-  for a lying server to shape, and corroboration still rejects a server that
-  bridges two honest servers which genuinely disagree. The guarantee is now:
-  **a strict minority of lying servers among the counted servers can move the
-  agreed offset only within the range the honest counted servers reported.** A
-  server dropped by the interval-width bound is not counted, so dropping an
-  honest server can weaken the guarantee. `marzullo()`
-  is retained and still exported, but no longer decides the consensus.
-  **This shifts `ntp_time_offset` and `roughtime_time_offset` a second time in
-  this unreleased cycle.** On honest rounds where every server's interval
-  contains the true offset, the agreed value is unchanged. Rounds are newly
-  **rejected** in two cases: an honest server whose error exceeds its own
-  claimed uncertainty, and any round where a falseticker drags the median off
-  the honest servers' intervals. Both fail closed — no sample is emitted, and
-  staleness detection covers the gap. Note the consequence: a single lying
-  server can now deny a round that previously succeeded, at any lie in any
-  direction. The guarantee this change strengthens is on **correctness**, not
-  availability — a strict minority cannot move the offset outside the honest
-  range, but it can silence the round. Where a falseticker is present and the
-  round still succeeds, the offset moves only within the honest servers' own
-  range — for example 5.010 s becomes 5.020 s where the honest servers
-  reported 5.000 s and 5.020 s. Successful rounds now log which servers
-  backed the result at DEBUG.
-- **Closed a false-consensus attack on both consensus channels.** Each channel
-  agreed its offset from the midpoint of the Marzullo intersection region.
-  That region is dominated by its narrowest contributor, and interval width is
-  a self-reported precision claim — measured round-trip time for NTP, a signed
-  `RADI` for Roughtime — so a server that answered quickly, or signed a
-  near-zero radius, while claiming an offset inside the honest servers' wider
-  intervals won outright and moved the consensus. Separately, a server that
-  stalled its reply widened its own interval until it bridged two honest
-  servers that genuinely disagreed, turning a correct `NtpConsensusError` into
-  a confident answer. Both are now closed: the agreed offset is the **median
-  of the surviving servers' own reported offsets**, so claimed precision no
-  longer decides how much a surviving server counts; and that offset must be
-  **corroborated** by at least a quorum of survivors whose own intervals
-  contain it, which a bridging server cannot satisfy. Interval half-widths
-  are additionally bounded — 1.0 s for NTP (`max_half_width_s`), 2.0 s for
-  Roughtime — with servers past the bound logged at WARNING and counted on no
-  channel. For Roughtime this replaces `max_radius_s + timeout_s / 2` as the
-  effective width bound, removing a dependence on a socket timeout configured
-  in another module; `max_radius_s` remains a check on the signed claim.
-  **`ntp_time_offset` and `roughtime_time_offset` values shift slightly for
-  existing multi-server deployments** — median rather than region midpoint —
-  and corroboration turns some borderline rounds into a consensus error
-  rather than a sample, which staleness detection then covers. Neither bound
-  is configurable
-  from the command line yet; a site whose round-trip delays exceed
-  `max_half_width_s` will see every server dropped and the channel go
-  silent every round, caught by staleness detection rather than by a
-  remedy.
+- **Closed three ways a lying server could steer the consensus offset.** Both
+  consensus channels agreed their offset from the midpoint of the Marzullo
+  intersection region. That region is dominated by its narrowest contributor,
+  and interval width is a self-reported precision claim — measured round-trip
+  time for NTP, a signed `RADI` for Roughtime — which let a server shape the
+  result three ways. It could **claim precision it did not have**: answering
+  quickly, or signing a near-zero radius, while claiming an offset inside the
+  honest servers' wider intervals, and win outright. It could **bridge**: stall
+  its reply until its own interval spanned two honest servers that genuinely
+  disagreed, turning a correct consensus error into a confident answer. And it
+  could **evict**: place a tight claim near a wide honest server's edge so that
+  a *precise* honest server fell out of the averaged set — three servers at
+  stock defaults produced an agreed offset of 0.475 s while both honest servers
+  reported 0 s.
+
+  All three are closed by the same rule. Every server that passes an
+  interval-width bound is counted; the offset is the **median of their own
+  reported offsets**, so claimed precision no longer decides how much a server
+  counts *or whether it is heard at all*; and that offset must be
+  **corroborated** by at least a quorum of counted servers whose own intervals
+  contain it, which a bridging server cannot satisfy. There is no
+  survivor-selection step left for an attacker to shape. `marzullo()` is
+  retained and still exported, but no longer decides the offset.
+
+  The guarantee is now: **a strict minority of lying servers among the counted
+  servers can move the agreed offset only within the range the honest counted
+  servers reported.** "Counted" is load-bearing — a server dropped by the width
+  bound is not counted, so dropping an *honest* server can weaken the
+  guarantee.
+
+  **What an operator will see.** `ntp_time_offset` and `roughtime_time_offset`
+  shift slightly against 0.1.7. On honest rounds where every server's interval
+  contains the true offset, the value is unchanged; it moves only when a
+  falseticker is present, and then only within the honest servers' own range —
+  for example 5.010 s becomes 5.020 s where the honest servers reported
+  5.000 s and 5.020 s. Some rounds now emit **no sample**: an honest server
+  whose error exceeds its own claimed uncertainty, or any round where a
+  falseticker drags the median off the honest servers' intervals. Both fail
+  closed, and staleness detection covers the gap. The consequence is worth
+  stating plainly: a single lying server can now silence a round that 0.1.7
+  would have answered. The guarantee this strengthens is on **correctness**,
+  not availability — a strict minority cannot make the channel answer wrongly,
+  but it can stop it answering. Successful rounds log which servers backed the
+  result at DEBUG.
 - **Threshold bands are centred on each channel's target, not on zero.** The
   step rule is `abs(value - target) > threshold` and the target is not always
   zero — C/N₀ spread targets 6 dB-Hz — so the dashboard drew that band around
