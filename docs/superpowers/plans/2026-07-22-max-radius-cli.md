@@ -247,7 +247,16 @@ by keyword like its sibling:
         max_radius_s=args.roughtime_max_radius_s,
 ```
 
-- [ ] **Step 5: Add the warning**
+- [ ] **Step 5: Add the warning** — ⚠️ **SUPERSEDED, do not implement.**
+
+> This step was implemented and then **reverted**. The warning was built on a
+> false premise: the width bound also governs the round-trip term, which the
+> radius bound never constrains, so `max_half_width_s > max_radius_s` is a
+> coherent configuration rather than a dead one. A server signing a 9 s radius
+> on a 20 s path has a 19 s half-width — inside a 10 s radius bound, outside a
+> 10 s width bound. The condition was also inverted: at the shipped defaults it
+> is `max_radius_s` that is provably redundant, not the width bound.
+> Kept below as the record of what was tried. Skip it.
 
 In `src/atri_sangam/collectors/roughtime_consensus.py`, in `__init__`,
 immediately after the `max_half_width_s` `ConfigError` check and before the
