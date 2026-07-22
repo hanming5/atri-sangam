@@ -110,11 +110,11 @@ def agree(
 ) -> Agreement | None:
     """Agree an offset from disagreeing sources, or ``None`` if they cannot.
 
-    Three rejecting gates with a combine step between the second and third:
+    Four steps: gates 1 and 2 reject, step 3 combines, gate 4 rejects again.
 
-    1. **Width bound** — drop any source whose half-width is not in
-       ``[0, max_half_s]``. Limits how far one server can reach, and keeps
-       a ``nan`` from corrupting the sweep.
+    1. **Width bound** — drop any source whose offset is ``nan`` or whose
+       half-width is not in ``[0, max_half_s]``. Limits how far one server
+       can reach, and keeps a ``nan`` from corrupting the sweep.
     2. **Intersection** — :func:`marzullo` over the survivors' intervals.
     3. **Median** (combine, never rejects) — the offset is the median of the
        survivors' *own* offsets. A narrow interval decides *whether* a source
@@ -135,7 +135,7 @@ def agree(
         raises — "no consensus" is a return value, and callers map it onto
         their own exception type.
     """
-    kept = [s for s in sources if 0.0 <= s.half <= max_half_s]
+    kept = [s for s in sources if s.offset == s.offset and 0.0 <= s.half <= max_half_s]
     region = marzullo([s.interval for s in kept], quorum)
     if region is None:
         return None

@@ -109,6 +109,7 @@ class TestAgree:
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert "liar" not in result.survivors
+        assert result.offset == pytest.approx(5.01, abs=1e-9)
 
     def test_no_quorum_returns_none(self):
         sources = [self._src(0.0, 0.01, "a"), self._src(50.0, 0.01, "b")]
@@ -126,6 +127,47 @@ class TestAgree:
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert set(result.survivors) == {"a", "b"}
+
+    def test_an_excluded_source_cannot_corroborate(self):
+        # Corroboration counts SURVIVORS, not everyone who responded. If a
+        # source Marzullo rejected could still vouch for the answer, the
+        # bridging attack reopens: this round must be rejected, and is only
+        # rejected because the backer count is taken over survivors.
+        sources = [
+            self._src(0.01, 0.25, "a"),
+            self._src(-0.29, 0.18, "b"),
+            self._src(0.08, 0.32, "c"),
+            self._src(0.22, 0.23, "d"),
+        ]
+        assert agree(sources, quorum=3, max_half_s=1.0) is None
+
+    def test_a_negative_half_width_cannot_skew_the_result(self):
+        # Source.interval is un-normalised; marzullo() normalises internally.
+        # A negative half-width would therefore be counted one way in the
+        # sweep and judged another way in survivor selection, giving three
+        # inconsistent views of one source. The lower bound prevents that.
+        sources = [
+            self._src(-0.07, 0.4, "a"),
+            self._src(-0.25, 0.38, "b"),
+            self._src(-0.04, 0.17, "c"),
+            self._src(-0.09, -0.07, "negative"),
+        ]
+        result = agree(sources, quorum=3, max_half_s=1.0)
+        assert result is not None
+        assert result.offset == pytest.approx(-0.07, abs=1e-9)
+
+    def test_a_nan_offset_is_dropped(self):
+        # A NaN offset would reach marzullo() and poison the endpoint sort,
+        # shifting the agreed value while never appearing in survivors.
+        sources = [
+            self._src(0.0, 0.01, "a"),
+            self._src(0.0, 0.01, "b"),
+            self._src(float("nan"), 0.01, "nan-offset"),
+        ]
+        result = agree(sources, quorum=2, max_half_s=1.0)
+        assert result is not None
+        assert set(result.survivors) == {"a", "b"}
+        assert result.offset == pytest.approx(0.0, abs=1e-9)
 
 
 class TestAgreeDocumentedResiduals:
