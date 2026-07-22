@@ -31,6 +31,14 @@ class Interval:
 def marzullo(intervals: Sequence[Interval], quorum: int) -> Interval | None:
     """Smallest interval agreed by at least ``quorum`` of ``intervals``.
 
+    .. note::
+       This no longer decides the consensus offset — :func:`agree` does, and
+       does not call this function. Interval intersection selects by overlap
+       count, and overlap count is shapeable by any source that chooses its
+       own width, which let a lying server evict a precise honest server from
+       the counted set. Retained because it has been a public import path
+       since v0.1.0, and because the intersection itself is still correct.
+
     Implements Marzullo's algorithm: sweep the interval endpoints and find the
     region of maximum overlap. Returns that region as an :class:`Interval` (the
     tightest one, if several share the maximum overlap), or ``None`` if the
@@ -94,15 +102,20 @@ class Agreement:
     """A successful consensus round.
 
     Attributes:
-        offset: The agreed offset — the median of the survivors' offsets.
-        region: The intersection that selected the survivors. Retained for
-            diagnostics; it is deliberately *not* the answer.
-        survivors: Labels of the sources that reached the region.
+        offset: The agreed offset — the median of every counted source's
+            reported offset.
+        backers: Labels of the sources whose own interval contains ``offset``.
+            These are the servers that vouch for the answer; a bridging server
+            cannot be among them, which is what makes corroboration work.
+        counted: Labels of the sources that passed the width gate and entered
+            the median. There is deliberately no narrower "survivor" set —
+            selecting one by interval overlap let a lying server choose which
+            honest servers were heard.
     """
 
     offset: float
-    region: Interval
-    survivors: tuple[str, ...]
+    backers: tuple[str, ...]
+    counted: tuple[str, ...]
 
 
 def agree(
@@ -110,51 +123,50 @@ def agree(
 ) -> Agreement | None:
     """Agree an offset from disagreeing sources, or ``None`` if they cannot.
 
-    Four steps: gates 1 and 2 reject, step 3 combines, gate 4 rejects again.
+    Three steps, two of which can reject:
 
-    1. **Width bound** — drop any source whose offset is ``nan`` or whose
-       half-width is not in ``[0, max_half_s]``. Limits how far one server
-       can reach, and keeps a ``nan`` from corrupting the sweep.
-    2. **Intersection** — :func:`marzullo` over the survivors' intervals.
-    3. **Median** (combine, never rejects) — the offset is the median of the
-       survivors' *own* offsets. A narrow interval decides *whether* a source
-       survives, never *how much* it counts once it has — but survivorship
-       itself is decided by the tightest-overlap region, so a liar claiming a
-       tight interval near a wide honest server's edge can still evict that
-       honest server from the survivor set and dominate the median. Claimed
-       precision buys an attacker nothing among fellow survivors; it can still
-       buy it a seat and cost a precise honest server theirs.
-    4. **Corroboration** — the median must lie inside at least ``quorum``
-       survivors' intervals, endpoints included. A server that bridges two
-       honest servers overlaps both, but the value it manufactures lands
-       inside neither of theirs, so it cannot pass this gate.
+    1. **Width bound** *(gate)* — drop any source whose offset is ``nan`` or
+       whose half-width is not in ``[0, max_half_s]``. Limits how far one
+       server can reach.
+    2. **Median** *(combine, never rejects)* — the offset is the median of
+       every kept source's own reported offset. The median is robust to a
+       strict minority, so a lying server contributes exactly one value and
+       cannot move the result outside the range the honest servers reported.
+    3. **Corroboration** *(gate)* — the median must lie inside at least
+       ``quorum`` kept sources' own intervals, endpoints included. A server
+       that bridges two honest servers is counted, but the value it
+       manufactures lands inside neither of theirs, so it cannot supply the
+       backing the round needs.
+
+    There is deliberately **no survivor-selection step**. Selecting a subset by
+    interval overlap — which is what :func:`marzullo` computes — let a lying
+    server shape which honest servers were heard: a tight claim near a wide
+    honest server's edge evicted a precise honest server, and two liars could
+    build a region of strictly greater overlap that did the same. Counting
+    everyone past the width gate removes that lever entirely.
 
     Args:
         sources: One entry per responding server.
-        quorum: How many must agree for the round to stand.
+        quorum: How many must back the value for the round to stand.
         max_half_s: Upper bound on a source's interval half-width.
 
     Returns:
-        The :class:`Agreement`, or ``None`` when no gate is satisfied. Never
+        The :class:`Agreement`, or ``None`` when a gate is not satisfied. Never
         raises — "no consensus" is a return value, and callers map it onto
         their own exception type.
     """
     kept = [s for s in sources if s.offset == s.offset and 0.0 <= s.half <= max_half_s]
-    region = marzullo([s.interval for s in kept], quorum)
-    if region is None:
+    if len(kept) < quorum:
         return None
 
-    survivors = [
-        s for s in kept if s.interval.lo <= region.hi and s.interval.hi >= region.lo
-    ]
-    offset = median([s.offset for s in survivors])
+    offset = median([s.offset for s in kept])
 
-    backers = sum(1 for s in survivors if s.interval.lo <= offset <= s.interval.hi)
-    if backers < quorum:
+    backers = [s for s in kept if s.interval.lo <= offset <= s.interval.hi]
+    if len(backers) < quorum:
         return None
 
     return Agreement(
         offset=offset,
-        region=region,
-        survivors=tuple(s.label for s in survivors),
+        backers=tuple(s.label for s in backers),
+        counted=tuple(s.label for s in kept),
     )

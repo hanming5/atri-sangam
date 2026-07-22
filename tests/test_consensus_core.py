@@ -51,7 +51,8 @@ class TestAgree:
             self._src(0.19, 0.001, "liar"),
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
-        assert "liar" in result.survivors
+        assert "liar" in result.counted
+        assert "liar" not in result.backers
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
     def test_a_source_wider_than_the_bound_is_dropped(self):
@@ -64,7 +65,7 @@ class TestAgree:
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert result is not None
-        assert "too-wide" not in result.survivors
+        assert "too-wide" not in result.counted
 
     def test_uncorroborated_median_is_rejected(self):
         # THE BRIDGING ATTACK. Two honest servers 0.3s apart overlap
@@ -99,17 +100,22 @@ class TestAgree:
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert result is not None
         assert result.offset == pytest.approx(5.0, abs=1e-9)
-        assert set(result.survivors) == {"a", "b", "c"}
+        assert set(result.backers) == {"a", "b", "c"}
 
-    def test_far_falseticker_is_excluded_from_survivors(self):
+    def test_a_far_falseticker_cannot_pull_the_offset_outside_the_honest_span(self):
+        # The liar at 60 is counted, so the median moves from 5.01 to 5.02 --
+        # but 5.02 is a value an honest server actually reported. A strict
+        # minority can move the offset only WITHIN the honest range, however
+        # extreme the lie. It does not vouch for the result.
         sources = [
             self._src(5.0, 0.05, "a"),
             self._src(5.02, 0.05, "b"),
             self._src(60.0, 0.05, "liar"),
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
-        assert "liar" not in result.survivors
-        assert result.offset == pytest.approx(5.01, abs=1e-9)
+        assert result.offset == pytest.approx(5.02, abs=1e-9)
+        assert "liar" not in result.backers
+        assert "liar" in result.counted
 
     def test_no_quorum_returns_none(self):
         sources = [self._src(0.0, 0.01, "a"), self._src(50.0, 0.01, "b")]
@@ -126,20 +132,19 @@ class TestAgree:
             self._src(0.0, float("nan"), "nan"),
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
-        assert set(result.survivors) == {"a", "b"}
+        assert set(result.counted) == {"a", "b"}
 
-    def test_an_excluded_source_cannot_corroborate(self):
-        # Corroboration counts SURVIVORS, not everyone who responded. If a
-        # source Marzullo rejected could still vouch for the answer, the
-        # bridging attack reopens: this round must be rejected, and is only
-        # rejected because the backer count is taken over survivors.
+    def test_corroboration_counts_only_sources_that_contain_the_offset(self):
+        # Corroboration is what still rejects a bridging server: it is
+        # counted in the median, but its own interval must contain the
+        # result for it to vouch. Here two sources are far apart and the
+        # third bridges them; the median lands inside only the bridger.
         sources = [
-            self._src(0.01, 0.25, "a"),
-            self._src(-0.29, 0.18, "b"),
-            self._src(0.08, 0.32, "c"),
-            self._src(0.22, 0.23, "d"),
+            self._src(0.0, 0.01, "honest-a"),
+            self._src(0.3, 0.01, "honest-b"),
+            self._src(0.15, 0.5, "staller"),
         ]
-        assert agree(sources, quorum=3, max_half_s=1.0) is None
+        assert agree(sources, quorum=2, max_half_s=1.0) is None
 
     def test_a_negative_half_width_cannot_skew_the_result(self):
         # Source.interval is un-normalised; marzullo() normalises internally.
@@ -166,7 +171,7 @@ class TestAgree:
         ]
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert result is not None
-        assert set(result.survivors) == {"a", "b"}
+        assert set(result.counted) == {"a", "b"}
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
 
@@ -241,16 +246,13 @@ class TestAgreeDocumentedResiduals:
         result = agree(sources, quorum=3, max_half_s=1.0)
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
-    def test_a_liar_can_evict_a_precise_honest_server(self):
-        # THE RESIDUAL. Marzullo returns the tightest max-count region, and
-        # survivors are those overlapping it, so a liar placed near a WIDE
-        # honest server's edge makes its own overlap tighter than the precise
-        # honest server's -- evicting that server from the survivor set. The
-        # median is over survivors only.
-        #
-        # The sibling sweep above holds both honest half-widths equal, which
-        # makes this impossible by construction. Heterogeneous honest
-        # precision is what enables it, and diverse paths produce exactly that.
+    def test_a_liar_can_no_longer_evict_a_precise_honest_server(self):
+        # WAS a documented residual: the liar made its overlap with the wide
+        # honest server tighter than the precise honest server's, evicting
+        # that server from the survivor set, and the consensus was +0.475.
+        # There is no survivor set now -- the median runs over everyone past
+        # the width gate -- so both honest servers are counted and the liar
+        # gets exactly one vote.
         result = agree(
             [
                 Source(0.0, 0.05, "honest-precise"),
@@ -261,8 +263,56 @@ class TestAgreeDocumentedResiduals:
             max_half_s=1.0,
         )
         assert result is not None
-        assert result.offset == pytest.approx(0.475, abs=1e-9)
-        assert "honest-precise" not in result.survivors
+        assert result.offset == pytest.approx(0.0, abs=1e-9)
+        assert "honest-precise" in result.counted
+        assert set(result.backers) == {"honest-precise", "honest-wide"}
+
+    def test_two_liars_cannot_build_a_higher_count_region(self):
+        # The second, worse form: the liars' left edge at 0.012 sits inside
+        # H2's interval and outside H0's, building a region of overlap 4
+        # against the honest region's 3 -- no tie to break, so widening the
+        # survivor set could never have fixed it. Consensus was +0.506.
+        result = agree(
+            [
+                Source(0.0, 0.01, "H0"),
+                Source(0.0, 1.00, "H1"),
+                Source(0.0, 0.02, "H2"),
+                Source(1.0125, 1.00, "L0"),
+                Source(1.0125, 1.00, "L1"),
+            ],
+            quorum=3,
+            max_half_s=1.0,
+        )
+        assert result is not None
+        assert result.offset == pytest.approx(0.0, abs=1e-9)
+
+    def test_a_minority_cannot_move_the_offset_outside_the_honest_range(self):
+        # The guarantee, swept: with liars a strict minority, the agreed
+        # offset always lies within the range the honest servers themselves
+        # reported. Deterministic seed so a failure is reproducible.
+        import random
+
+        rng = random.Random(11)
+        checked = 0
+        for _ in range(4000):
+            n = rng.choice([3, 4, 5, 6, 7])
+            quorum = n // 2 + 1
+            liars = rng.randint(1, (n - 1) // 2)
+            honest = [rng.uniform(-0.4, 0.4) for _ in range(n - liars)]
+            sources = [
+                Source(o, rng.choice([0.01, 0.05, 0.3, 0.9]), f"H{i}")
+                for i, o in enumerate(honest)
+            ]
+            sources += [
+                Source(rng.uniform(-1.5, 1.5), rng.choice([0.01, 0.05, 0.3, 0.9]), f"L{j}")
+                for j in range(liars)
+            ]
+            result = agree(sources, quorum, 1.0)
+            if result is None:
+                continue
+            checked += 1
+            assert min(honest) - 1e-12 <= result.offset <= max(honest) + 1e-12
+        assert checked > 500  # the sweep must actually exercise the rule
 
     def test_identical_honest_precision_admits_no_skew(self):
         # The bound's other half: when every honest server declares the same
