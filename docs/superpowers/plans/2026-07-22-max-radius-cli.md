@@ -2,6 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> ⚠️ **SUPERSEDED (post-merge review, 2026-07-22):** The Goal and Architecture
+> lines below both carry the same false premise the rest of this plan's
+> Step 5 was corrected for: that `max_half_width_s > max_radius_s` is a
+> "useless" or "dead" configuration. It is not — `half = radius_s + rtt / 2`,
+> so the width bound also covers the round-trip term the radius bound never
+> sees, and raising the width bound alone rescues a merely slow server. Only
+> a server whose *signed radius* exceeds `max_radius_s` is beyond the width
+> bound's reach. The startup WARNING the Architecture line describes was
+> implemented and then removed (see Step 5 below) because its condition was
+> inverted: at the shipped defaults `max_radius_s` is the redundant bound,
+> not the width bound. Kept below as the record of what was planned.
+
 **Goal:** Make the Roughtime signed-radius bound reachable from the CLI, and make the one useless configuration — a width bound above the radius bound — announce itself instead of failing silently.
 
 **Architecture:** One flag on the pattern PR #37 established: `default=None`, forwarded by the builder only when not `None`, so `DEFAULT_MAX_RADIUS_S` remains the single statement of the default. Plus a startup WARNING in `MultiRoughtimeCollector.__init__`, which is the only place both bounds are visible regardless of caller.
@@ -55,10 +67,12 @@ Add to `TestRoughtimeCli` in `tests/test_runner.py`. Read its existing `test_the
 
 ```python
     def test_the_max_radius_flag_reaches_the_collector(self, monkeypatch):
-        # The radius check runs BEFORE the width check, so without this flag
-        # raising --roughtime-max-half-width-s above ~10s accomplishes
-        # nothing. Uses 7.0 -- distinct from the width test's 4.0 -- so
-        # forwarding one into the other's slot goes red.
+        # Without this flag, a server whose SIGNED RADIUS exceeds the
+        # default 10s bound cannot be rescued by raising
+        # --roughtime-max-half-width-s alone -- that flag covers the
+        # round-trip term, not the signed claim. Uses 7.0 -- distinct from
+        # the width test's 4.0 -- so forwarding one into the other's slot
+        # goes red.
         monkeypatch.setattr(
             "atri_sangam.collectors.roughtime_ed25519.default_verify",
             lambda: (lambda *_: True),
@@ -147,8 +161,9 @@ class TestMaxRadiusBoundFromTheCli:
 
     def test_the_radius_bound_gates_before_the_width_bound(self):
         # THE POINT OF THE FLAG. At defaults the wide server is dropped.
-        # Raising ONLY the width bound changes nothing, because the radius
-        # check rejects first. Both must be raised.
+        # Raising ONLY the width bound changes nothing: a server must clear
+        # BOTH bounds, and this one's signed 12s radius still exceeds the
+        # 10s radius bound. Both must be raised.
         at_defaults = MultiRoughtimeCollector(self._fakes(), time_func=lambda: 1000.0)
         _, spread, fails = at_defaults.collect()
         assert spread.value == pytest.approx(0.0, abs=1e-3)
@@ -329,6 +344,15 @@ every one was a real gap.
 
 - [ ] **Step 8: Commit**
 
+> ⚠️ **SUPERSEDED — commit message below does not match what shipped.** It
+> was written before the warning was found to rest on a false premise and
+> reverted (see Step 5). It also generalizes "accomplished nothing" beyond
+> the case it actually measured (a server whose signed radius exceeds the
+> radius bound) to the width flag as such — that overgeneralization is the
+> same one corrected in `README.md`/`CHANGELOG.md` (see Task 2). Kept for
+> the record; the commit that actually shipped this step is `d62d02b`,
+> later followed by the revert in `eb65c05`.
+
 ```bash
 git add src/atri_sangam/runner/cli.py src/atri_sangam/collectors/roughtime_consensus.py tests/test_runner.py tests/test_roughtime_cli.py tests/test_roughtime_consensus.py
 git commit -m "feat(cli): expose max_radius_s and warn on the dead bound combination
@@ -406,19 +430,36 @@ Add one scenario to that requirement:
 
 - [ ] **Step 2: Update the README**
 
+> ⚠️ **CORRECTED (post-merge review, 2026-07-22):** the copy below as
+> originally drafted read "raising `--roughtime-max-half-width-s` above 10 s
+> does nothing on its own — a slow or unusually cautious server needs both
+> raised," and it shipped that way, contradicting the README's own preceding
+> paragraph (which correctly says to raise the width bound for a slow path).
+> Raising the width bound alone **does** rescue a merely slow server; only a
+> server whose *signed radius* exceeds `max_radius_s` needs both raised. The
+> copy below is the corrected version actually shipped in `README.md`.
+
 `README.md` describes `--roughtime-max-half-width-s` near the Roughtime
 example. Extend that passage:
 
 ```markdown
 `--roughtime-max-radius-s` (default 10.0) bounds the server's *signed* RADI
 uncertainty. A server must clear **both** bounds, so raising
-`--roughtime-max-half-width-s` above 10 s does nothing on its own — a slow or
-unusually cautious server needs both raised.
+`--roughtime-max-half-width-s` alone cannot rescue a server whose **signed
+radius** exceeds 10 s — that one needs both raised. A merely *slow* server
+needs only the width bound: it also covers `rtt / 2`, which this bound never
+sees.
 ```
 
 Verify with `grep -n "max-radius-s" README.md` that it appears.
 
 - [ ] **Step 3: Add the CHANGELOG entry**
+
+> ⚠️ **CORRECTED (post-merge review, 2026-07-22):** the clause below,
+> "raising `--roughtime-max-half-width-s` above roughly 10 s accomplished
+> nothing," generalizes past what was measured — only a server whose signed
+> radius exceeds 10 s is unreachable by the width bound alone. Corrected in
+> the copy below, matching what shipped in `CHANGELOG.md`.
 
 Under `## [Unreleased]` → `### Added`, beside the `max-half-width-s` entry:
 
@@ -427,9 +468,10 @@ Under `## [Unreleased]` → `### Added`, beside the `max-half-width-s` entry:
   its **signed** RADI uncertainty (10.0 s) and the **derived** interval
   `radius_s + rtt / 2` (2.0 s). Only the second was reachable from the command
   line, and a server must clear **both** — so raising
-  `--roughtime-max-half-width-s` above roughly 10 s accomplished nothing: a
-  server signing a 12 s radius was still dropped, with a WARNING naming a bound
-  the operator had no way to change. Both are now reachable, and they stay
+  `--roughtime-max-half-width-s` accomplished nothing for a server whose
+  signed radius exceeded 10 s: a server signing a 12 s radius was still
+  dropped, with a WARNING naming a bound the operator had no way to change.
+  Both are now reachable, and they stay
   independent: raising one never implicitly raises the other, because one
   bounds what a server *signed for* and the other what the exchange *produced*. There is no NTP counterpart because NTP has no signed
   radius.
@@ -444,6 +486,24 @@ Expected: unchanged from Task 1, and `All checks passed!`
 grep -rn "max-radius-s" README.md openspec/ CHANGELOG.md
 ```
 The flag must appear in all three. Report what you find.
+
+> ⚠️ **CORRECTED (post-merge review, 2026-07-22):** the pre-written message
+> below carries the same overgeneralization as the README/CHANGELOG copy
+> above. The commit that actually shipped, `783de36`, uses corrected wording
+> instead:
+>
+> ```
+> docs: document --roughtime-max-radius-s and the both-bounds requirement
+>
+> Records that a server must clear both the signed-radius bound and the
+> derived-width bound to be counted, that the radius check running first
+> only decides which WARNING is logged, and that a width bound raised
+> above the radius bound still takes effect for the round-trip term the
+> radius bound never sees. The absent NTP counterpart is deliberate --
+> NTP has no signed radius to bound.
+>
+> Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>
+> ```
 
 ```bash
 git add openspec/ README.md CHANGELOG.md

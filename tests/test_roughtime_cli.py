@@ -162,6 +162,12 @@ class TestMaxHalfWidthFlag:
 
 
 class TestMaxRadiusFlag:
+    def test_omitting_the_flag_leaves_the_collector_default(self):
+        from atri_sangam.collectors.roughtime_consensus import DEFAULT_MAX_RADIUS_S
+
+        collector = _build(["a.example", "b.example"], [KEY_A, KEY_B])
+        assert collector._max_radius_s == DEFAULT_MAX_RADIUS_S
+
     def test_the_flag_reaches_the_collector(self):
         collector = _build(
             ["a.example", "b.example"], [KEY_A, KEY_B], max_radius_s=7.0

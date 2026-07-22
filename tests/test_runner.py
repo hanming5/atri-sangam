@@ -559,10 +559,12 @@ class TestRoughtimeCli:
         store.close()
 
     def test_the_max_radius_flag_reaches_the_collector(self, monkeypatch):
-        # The radius check runs BEFORE the width check, so without this flag
-        # raising --roughtime-max-half-width-s above ~10s accomplishes
-        # nothing. Uses 7.0 -- distinct from the width test's 4.0 -- so
-        # forwarding one into the other's slot goes red.
+        # Without this flag, a server whose SIGNED RADIUS exceeds the
+        # default 10s bound cannot be rescued by raising
+        # --roughtime-max-half-width-s alone -- that flag covers the
+        # round-trip term, not the signed claim. Uses 7.0 -- distinct from
+        # the width test's 4.0 -- so forwarding one into the other's slot
+        # goes red.
         monkeypatch.setattr(
             "atri_sangam.collectors.roughtime_ed25519.default_verify",
             lambda: (lambda *_: True),

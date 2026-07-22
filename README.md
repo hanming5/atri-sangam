@@ -209,8 +209,10 @@ know that raising it widens that reach proportionally.
 
 `--roughtime-max-radius-s` (default 10.0) bounds the server's *signed* RADI
 uncertainty. A server must clear **both** bounds, so raising
-`--roughtime-max-half-width-s` above 10 s does nothing on its own — a slow or
-unusually cautious server needs both raised.
+`--roughtime-max-half-width-s` alone cannot rescue a server whose **signed
+radius** exceeds 10 s — that one needs both raised. A merely *slow* server
+needs only the width bound: it also covers `rtt / 2`, which this bound never
+sees.
 
 The monitor runs one thread per source/collector behind a single lock, derives
 holdover from the GPS time offset, and persists samples + alarms to a pluggable
