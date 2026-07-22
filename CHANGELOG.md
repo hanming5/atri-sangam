@@ -44,6 +44,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Corrected an overstated security guarantee in the NTP consensus spec.**
+  `openspec/specs/ntp-consensus/spec.md` claimed the channel was
+  "Byzantine-tolerant" and that a minority of lying servers "cannot skew" the
+  agreed offset. Neither holds. An interval's half-width is `delay_s / 2`,
+  where `delay_s` is the client's *measured* round-trip time — a quantity
+  anyone able to pace a server's replies controls, with no key or signature
+  involved. Because Marzullo selects the *tightest* qualifying region, a
+  server that answers quickly while claiming an offset inside the honest
+  servers' wider intervals wins outright and moves the consensus; separately,
+  a server that stalls its reply widens its own interval until it bridges
+  honest servers that genuinely disagree, turning a safe `NtpConsensusError`
+  into a confident answer. Both are now documented, with the bound on each
+  (skew is limited by the honest servers' own delay; a sustained skew is
+  caught by CUSUM above the `k = 0.05 s` slack, and is silent at or below it)
+  and pinned by tests. **No behaviour changed** — the code is as it was; the
+  documentation now matches it. This is the NTP analogue of the Roughtime
+  `max_radius_s` residual, and is strictly weaker: Roughtime at least bounds
+  its signed radius term.
 - **Threshold bands are centred on each channel's target, not on zero.** The
   step rule is `abs(value - target) > threshold` and the target is not always
   zero — C/N₀ spread targets 6 dB-Hz — so the dashboard drew that band around
