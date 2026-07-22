@@ -24,11 +24,11 @@ _STUB_VERIFY = lambda *_: True  # noqa: E731
 
 def _build(
     servers, keys, *, port=2002, min_agreement=None, verify=_STUB_VERIFY,
-    max_half_width_s=None,
+    max_half_width_s=None, max_radius_s=None,
 ):
     return _build_roughtime_collector(
         servers, keys, port, min_agreement, verify=verify,
-        max_half_width_s=max_half_width_s,
+        max_half_width_s=max_half_width_s, max_radius_s=max_radius_s,
     )
 
 
@@ -159,3 +159,21 @@ class TestMaxHalfWidthFlag:
         _, spread, fails = raised.collect()
         assert spread.value == pytest.approx(0.5, abs=1e-9)  # wide server counted
         assert fails.value == 0.0
+
+
+class TestMaxRadiusFlag:
+    def test_the_flag_reaches_the_collector(self):
+        collector = _build(
+            ["a.example", "b.example"], [KEY_A, KEY_B], max_radius_s=7.0
+        )
+        assert isinstance(collector, MultiRoughtimeCollector)
+        assert collector._max_radius_s == 7.0
+
+    @pytest.mark.parametrize("bad", [0.0, -1.0, float("inf"), float("nan")])
+    def test_an_invalid_radius_fails_at_startup(self, bad):
+        with pytest.raises(ConfigError):
+            _build(["a.example", "b.example"], [KEY_A, KEY_B], max_radius_s=bad)
+
+    def test_a_single_server_ignores_the_flag(self):
+        collector = _build(["only.example"], [KEY_A], max_radius_s=0.5)
+        assert isinstance(collector, RoughtimeCollector)

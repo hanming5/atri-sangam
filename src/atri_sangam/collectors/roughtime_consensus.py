@@ -101,7 +101,11 @@ class MultiRoughtimeCollector:
             distinct from ``max_half_width_s``, which bounds the *derived*
             interval (``radius_s + rtt / 2``). At the documented defaults the
             width bound is tighter and subsumes it, so ``max_radius_s`` only
-            bites when an operator raises ``max_half_width_s`` above it.
+            bites when an operator raises ``max_half_width_s`` above it. It is
+            checked *before* ``max_half_width_s`` in :meth:`collect`, so a
+            ``max_half_width_s`` raised above it has no effect — that
+            combination logs a WARNING at construction time rather than
+            raising, since it is useless, not invalid.
         max_half_width_s: Upper bound on the derived interval half-width,
             ``radius_s + rtt / 2``. Dropped servers are logged at WARNING and
             NOT counted as verification failures — a wide interval is not a
@@ -139,6 +143,18 @@ class MultiRoughtimeCollector:
             raise ConfigError(
                 f"max_half_width_s must be a finite positive number, "
                 f"got {max_half_width_s}"
+            )
+        if max_half_width_s > max_radius_s:
+            # Useless rather than invalid: collect() checks radius first, so a
+            # server past max_radius_s is dropped before the wider width bound
+            # is ever consulted. Warn instead of raising -- this library does
+            # not otherwise refuse a configuration merely for being pointless.
+            logger.warning(
+                "roughtime max_half_width_s %.1fs exceeds max_radius_s %.1fs, so "
+                "the signed-radius check rejects first and the wider width bound "
+                "cannot take effect; raise max_radius_s too",
+                max_half_width_s,
+                max_radius_s,
             )
         self._clients = list(clients)
         self._min = quorum

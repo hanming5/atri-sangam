@@ -465,3 +465,69 @@ class TestFalseConsensusClosed:
         assert "rt-liar" not in backed_by  # counted, but does not vouch
         assert "rt-honest-a" in backed_by and "rt-honest-b" in backed_by
         assert "rt-liar" in of_counted     # and it IS counted
+
+
+class TestMaxRadiusBoundFromTheCli:
+    def _fakes(self):
+        # The third server signs a 12s radius: past the 10.0s default, and
+        # past it BEFORE the width check ever runs. Its offset differs from
+        # the others on purpose -- with identical offsets the consensus is
+        # 0.0 whether it is counted or dropped, and the test observes nothing.
+        return [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+            FakeClient(offset_s=0.5, radius_s=12.0, rtt_s=0.002, server="wide"),
+        ]
+
+    def test_the_radius_bound_gates_before_the_width_bound(self):
+        # THE POINT OF THE FLAG. At defaults the wide server is dropped.
+        # Raising ONLY the width bound changes nothing, because the radius
+        # check rejects first. Both must be raised.
+        at_defaults = MultiRoughtimeCollector(self._fakes(), time_func=lambda: 1000.0)
+        _, spread, fails = at_defaults.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-3)
+        assert fails.value == 0.0
+
+        width_only = MultiRoughtimeCollector(
+            self._fakes(), max_half_width_s=20.0, time_func=lambda: 1000.0
+        )
+        _, spread, fails = width_only.collect()
+        assert spread.value == pytest.approx(0.0, abs=1e-3)  # still dropped
+
+        both = MultiRoughtimeCollector(
+            self._fakes(), max_radius_s=15.0, max_half_width_s=20.0,
+            time_func=lambda: 1000.0,
+        )
+        _, spread, fails = both.collect()
+        assert spread.value == pytest.approx(0.5, abs=1e-3)  # now counted
+        assert fails.value == 0.0  # and never a verification failure
+
+    def test_a_width_bound_above_the_radius_bound_warns(self, caplog):
+        # That combination is useless, not invalid: the radius check rejects
+        # first, so the wider width bound can never take effect. Warn rather
+        # than raise -- the library does not otherwise refuse useless config.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiRoughtimeCollector(
+                clients, max_radius_s=10.0, max_half_width_s=20.0,
+                time_func=lambda: 1000.0,
+            )
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert any("max_radius_s" in r.getMessage() for r in warnings)
+        # ERROR is reserved for cryptographic verification failure here.
+        assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+
+    def test_no_warning_when_the_bounds_are_consistent(self, caplog):
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiRoughtimeCollector(
+                clients, max_radius_s=15.0, max_half_width_s=2.0,
+                time_func=lambda: 1000.0,
+            )
+        assert caplog.records == []

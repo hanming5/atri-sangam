@@ -558,6 +558,47 @@ class TestRoughtimeCli:
         assert mon._roughtime._max_half_width_s == DEFAULT_MAX_HALF_WIDTH_S
         store.close()
 
+    def test_the_max_radius_flag_reaches_the_collector(self, monkeypatch):
+        # The radius check runs BEFORE the width check, so without this flag
+        # raising --roughtime-max-half-width-s above ~10s accomplishes
+        # nothing. Uses 7.0 -- distinct from the width test's 4.0 -- so
+        # forwarding one into the other's slot goes red.
+        monkeypatch.setattr(
+            "atri_sangam.collectors.roughtime_ed25519.default_verify",
+            lambda: (lambda *_: True),
+        )
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "a.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-server", "b.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-max-radius-s", "7.0"]
+        ))
+        assert mon._roughtime._max_radius_s == 7.0
+        store.close()
+
+    def test_omitting_the_max_radius_flag_leaves_the_default(self, monkeypatch):
+        # Asserted against the constant, not a literal, so a hardcoded
+        # argparse default cannot drift from the collector's.
+        from atri_sangam.collectors.roughtime_consensus import DEFAULT_MAX_RADIUS_S
+
+        monkeypatch.setattr(
+            "atri_sangam.collectors.roughtime_ed25519.default_verify",
+            lambda: (lambda *_: True),
+        )
+        from atri_sangam.runner.cli import build_args, build_monitor
+
+        mon, store = build_monitor(build_args(
+            self.BASE + ["--roughtime-server", "a.example.org",
+                         "--roughtime-pubkey", self.KEY,
+                         "--roughtime-server", "b.example.org",
+                         "--roughtime-pubkey", self.KEY]
+        ))
+        assert mon._roughtime._max_radius_s == DEFAULT_MAX_RADIUS_S
+        store.close()
+
 
 class _SlowCloseWwvbCollector:
     """WwvbCollector double whose close() would block for a long time.
