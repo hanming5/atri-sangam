@@ -13,13 +13,13 @@ Roughtime gives consensus a better input than NTP does: each response carries
 ``RADI``, an uncertainty the server *signs for*, rather than an interval
 inferred from round-trip time alone.
 
-Each server's Marzullo interval half-width is ``radius_s + rtt / 2.0``, so it
-is bounded above by ``max_radius_s + timeout_s / 2`` — where ``timeout_s`` is
-:class:`~atri_sangam.collectors.roughtime.RoughtimeClient`'s socket timeout,
-configured in a different module. Raising that timeout silently widens this
-bound; the coupling is written down here because the arithmetic that depends
-on it lives in :meth:`MultiRoughtimeCollector.collect`, not in
-``roughtime.py``.
+Each server's Marzullo interval half-width is ``radius_s + rtt / 2.0``, and is
+bounded directly by ``max_half_width_s``. ``max_radius_s`` remains a check on
+the *signed* claim, which is a different assertion: one is cryptographic, the
+other is arithmetic on what arrived. Bounding the derived width here removes
+the former dependence on :class:`~atri_sangam.collectors.roughtime.RoughtimeClient`'s
+socket timeout, where raising a value in another module silently widened this
+one.
 
 Spec: ``openspec/specs/roughtime-time/spec.md``.
 """
@@ -44,8 +44,10 @@ from ..models import (
     CH_ROUGHTIME_VERIFY_FAIL,
     Sample,
 )
-from .consensus import Interval, marzullo
+from .consensus import Interval, Source, agree, marzullo
 from .roughtime import RoughtimeClient
+
+__all__ = ["Interval", "marzullo", "MultiRoughtimeCollector"]
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +62,13 @@ logger = logging.getLogger(__name__)
 # the documented default; operators with an unusual server population can
 # override it per instance via ``max_radius_s``.
 DEFAULT_MAX_RADIUS_S = 10.0
+
+# Bounds the DERIVED interval, radius_s + rtt/2, where max_radius_s bounds
+# only the signed claim. Real servers customarily sign a 1s RADI, so a
+# tighter bound would reject honest servers every round. This replaces
+# "max_radius_s + timeout_s / 2" as the effective width bound, removing a
+# coupling to a socket timeout configured in another module.
+DEFAULT_MAX_HALF_WIDTH_S = 2.0
 
 
 class MultiRoughtimeCollector:
@@ -81,6 +90,10 @@ class MultiRoughtimeCollector:
             radius that stays under the bound can still bridge two honest
             servers that genuinely disagree. See
             ``test_permitted_radius_can_still_bridge_documents_residual``.
+        max_half_width_s: Upper bound on the derived interval half-width,
+            ``radius_s + rtt / 2``. Dropped servers are logged at WARNING and
+            NOT counted as verification failures — a wide interval is not a
+            cryptographic failure.
         time_func: Local clock used to timestamp the emitted samples.
 
     Raises:
@@ -98,19 +111,26 @@ class MultiRoughtimeCollector:
         *,
         min_agreement: int | None = None,
         max_radius_s: float = DEFAULT_MAX_RADIUS_S,
+        max_half_width_s: float = DEFAULT_MAX_HALF_WIDTH_S,
         time_func: Callable[[], float] = time.time,
     ) -> None:
         n = len(clients)
         if n < 2:
             raise ConfigError(f"consensus needs >= 2 Roughtime servers, got {n}")
-        agree = n // 2 + 1 if min_agreement is None else min_agreement
-        if not 2 <= agree <= n:
-            raise ConfigError(f"min_agreement must be in [2, {n}], got {agree}")
+        quorum = n // 2 + 1 if min_agreement is None else min_agreement
+        if not 2 <= quorum <= n:
+            raise ConfigError(f"min_agreement must be in [2, {n}], got {quorum}")
         if not math.isfinite(max_radius_s) or max_radius_s <= 0:
             raise ConfigError(f"max_radius_s must be a finite positive number, got {max_radius_s}")
+        if not math.isfinite(max_half_width_s) or max_half_width_s <= 0:
+            raise ConfigError(
+                f"max_half_width_s must be a finite positive number, "
+                f"got {max_half_width_s}"
+            )
         self._clients = list(clients)
-        self._min = agree
+        self._min = quorum
         self._max_radius_s = max_radius_s
+        self._max_half_width_s = max_half_width_s
         self._time = time_func
 
     def collect(self) -> list[Sample]:
@@ -129,7 +149,7 @@ class MultiRoughtimeCollector:
                 that matters when a round fails.
         """
         offsets: list[float] = []
-        intervals: list[Interval] = []
+        sources: list[Source] = []
         verify_failures = 0
 
         for client in self._clients:
@@ -188,27 +208,39 @@ class MultiRoughtimeCollector:
             # its interval rather than falsely disagree with a fast one.
             centre = result.midpoint_unix_s - (t0 + t1) / 2.0
             half = result.radius_s + rtt / 2.0
+            if half > self._max_half_width_s:
+                logger.warning(
+                    "Roughtime server %s dropped from consensus round: interval "
+                    "half-width %.6fs exceeds bound %.1fs (radius %.6fs, rtt "
+                    "%.6fs). Not a verification failure.",
+                    client.server,
+                    half,
+                    self._max_half_width_s,
+                    result.radius_s,
+                    rtt,
+                )
+                continue
             offsets.append(centre)
-            intervals.append(Interval(centre - half, centre + half))
+            sources.append(Source(centre, half, client.server))
 
         now = self._time()
         fail_sample = Sample(self.verify_fail_channel, now, float(verify_failures))
 
-        if len(intervals) < self._min:
+        if len(sources) < self._min:
             raise RoughtimeConsensusError(
-                f"only {len(intervals)} Roughtime servers verified, need "
+                f"only {len(sources)} Roughtime servers verified, need "
                 f"{self._min} to agree ({verify_failures} failed verification)",
                 samples=(fail_sample,),
             )
-        agreed = marzullo(intervals, self._min)
-        if agreed is None:
+        agreement = agree(sources, self._min, self._max_half_width_s)
+        if agreement is None:
             raise RoughtimeConsensusError(
-                f"{len(intervals)} Roughtime servers verified but fewer than "
+                f"{len(sources)} Roughtime servers verified but fewer than "
                 f"{self._min} agree on the time",
                 samples=(fail_sample,),
             )
 
-        consensus = agreed.midpoint
+        consensus = agreement.offset
         spread = max(abs(o - consensus) for o in offsets)
         return [
             Sample(self.channel, now, consensus),
