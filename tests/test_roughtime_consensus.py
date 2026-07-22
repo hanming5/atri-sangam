@@ -244,8 +244,6 @@ class TestVerificationFailures:
         assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.10, abs=0.02)
 
     def test_failure_logged_at_error(self, caplog):
-        import logging
-
         clients = [
             FakeClient(offset_s=0.10),
             FakeClient(offset_s=0.10),
@@ -280,8 +278,6 @@ class TestTransportIsNotAVerificationFailure:
         ],
     )
     def test_unreachable_server_leaves_the_counter_at_zero(self, exc, caplog):
-        import logging
-
         # RoughtimeTransportError subclasses RoughtimeError, so a handler
         # ordering slip here would alarm on every ordinary outage.
         clients = [FakeClient(offset_s=0.10), FakeClient(offset_s=0.10), FakeClient(raises=exc)]
@@ -363,8 +359,6 @@ class TestFalseConsensusClosed:
         # entirely -- which is exactly the blind spot a reviewer found in
         # the NTP twin of this test. The spread assertion is what makes
         # the exclusion observable: kept, it would be 0.5.
-        import logging
-
         clients = [
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),
             FakeClient(offset_s=5.0, radius_s=0.01, rtt_s=0.002),

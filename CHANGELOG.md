@@ -61,11 +61,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   honest server can weaken the guarantee. `marzullo()`
   is retained and still exported, but no longer decides the consensus.
   **This shifts `ntp_time_offset` and `roughtime_time_offset` a second time in
-  this unreleased cycle.** On honest rounds the value is unchanged and no round
-  that succeeds today is rejected. It changes only when a falseticker is
-  present, and then only within the honest servers' own range — for example
-  5.010 s becomes 5.020 s where the honest servers reported 5.000 s and
-  5.020 s. Successful rounds now log which servers backed the result at DEBUG.
+  this unreleased cycle.** On honest rounds where every server's interval
+  contains the true offset, the agreed value is unchanged. Rounds are newly
+  **rejected** in two cases: an honest server whose error exceeds its own
+  claimed uncertainty, and any round where a falseticker drags the median off
+  the honest servers' intervals. Both fail closed — no sample is emitted, and
+  staleness detection covers the gap. Note the consequence: a single lying
+  server can now deny a round that previously succeeded, at any lie in any
+  direction. The guarantee this change strengthens is on **correctness**, not
+  availability — a strict minority cannot move the offset outside the honest
+  range, but it can silence the round. Where a falseticker is present and the
+  round still succeeds, the offset moves only within the honest servers' own
+  range — for example 5.010 s becomes 5.020 s where the honest servers
+  reported 5.000 s and 5.020 s. Successful rounds now log which servers
+  backed the result at DEBUG.
 - **Closed a false-consensus attack on both consensus channels.** Each channel
   agreed its offset from the midpoint of the Marzullo intersection region.
   That region is dominated by its narrowest contributor, and interval width is
@@ -88,12 +97,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   **`ntp_time_offset` and `roughtime_time_offset` values shift slightly for
   existing multi-server deployments** — median rather than region midpoint —
   and corroboration turns some borderline rounds into a consensus error
-  rather than a sample, which staleness detection then covers. Claimed
-  precision still decides *which* servers survive, and a minority of lying
-  servers can determine the agreed offset when the honest servers declare
-  differing precision — that residual is now measured and stated in both
-  specs and pinned by tests, rather than the previously-claimed strict-
-  minority guarantee, which does not hold. Neither bound is configurable
+  rather than a sample, which staleness detection then covers. Neither bound
+  is configurable
   from the command line yet; a site whose round-trip delays exceed
   `max_half_width_s` will see every server dropped and the channel go
   silent every round, caught by staleness detection rather than by a

@@ -1,13 +1,18 @@
 """Protocol-agnostic consensus primitives.
 
-Marzullo's interval-intersection algorithm is pure interval arithmetic: it
-agrees a robust value from disagreeing sources without knowing what produced
-them. Both the multi-NTP and multi-Roughtime channels build intervals their own
-way and then intersect them here.
+Both the multi-NTP and multi-Roughtime channels build intervals their own
+way and then agree an offset here via :func:`agree`: every source past a
+width bound is counted, the offset is the median of the counted sources'
+own reported offsets, and that value must be corroborated by a quorum of
+them. :func:`marzullo`, Marzullo's interval-intersection algorithm, remains
+a public export — it has been importable from here since v0.1.0 — but
+:func:`agree` no longer calls it, and no interval-overlap step decides the
+offset.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from statistics import median
 from typing import Sequence
@@ -129,9 +134,9 @@ def agree(
 
     Three steps, two of which can reject:
 
-    1. **Width bound** *(gate)* — drop any source whose offset is ``nan`` or
-       whose half-width is not in ``[0, max_half_s]``. Limits how far one
-       server can reach.
+    1. **Width bound** *(gate)* — drop any source whose offset is not finite
+       (``nan`` or ``inf``) or whose half-width is not in
+       ``[0, max_half_s]``. Limits how far one server can reach.
     2. **Median** *(combine, never rejects)* — the offset is the median of
        every kept source's own reported offset. The median is robust to a
        strict minority, so a lying server contributes exactly one value and
@@ -163,7 +168,7 @@ def agree(
         raises — "no consensus" is a return value, and callers map it onto
         their own exception type.
     """
-    kept = [s for s in sources if s.offset == s.offset and 0.0 <= s.half <= max_half_s]
+    kept = [s for s in sources if math.isfinite(s.offset) and 0.0 <= s.half <= max_half_s]
     if len(kept) < max(quorum, 1):
         return None
 

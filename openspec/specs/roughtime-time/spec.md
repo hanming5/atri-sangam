@@ -163,6 +163,13 @@ not a cryptographic failure.
 effective bound, removing a dependence on a socket timeout configured in
 another module.
 
+The system SHALL agree the offset in three steps: drop any server whose
+offset is not a number or whose interval half-width `radius_s + rtt / 2`
+falls outside `[0, max_half_width_s]`; take the **median of every remaining
+server's own reported offset**; and require that value to lie inside at
+least the quorum of those servers' intervals, endpoints included. If the
+last check fails the round SHALL produce no sample.
+
 A server signing a near-zero radius can no longer win on claimed precision:
 the agreed offset is the median of the counted servers' own offsets, so a
 narrow interval decides only whether a server is heard. A server wide enough
@@ -212,12 +219,14 @@ other what the exchange *produced*.
 
 ### Requirement: A minority cannot move the offset outside the honest range
 
-The system SHALL agree an offset in three steps: drop any server whose offset
-is not a number or whose interval half-width `radius_s + rtt / 2` falls
-outside `[0, max_half_width_s]`; take the **median of every remaining
-server's own reported offset**; and require that value to lie inside at
-least the quorum of those servers' intervals, endpoints included. If the last
-check fails the round SHALL produce no sample.
+Given the offset agreed by the three-step process in `RADI bound and
+corroboration close the false-quorum attack`, a **strict minority** of
+lying servers among the **counted** servers — those that passed the
+interval-width bound — can move the agreed offset only **within the range
+of values the honest counted servers reported**, and cannot push it outside
+that range however extreme the lie. If the width bound drops an honest
+server, the remaining honest servers may no longer be a majority of those
+counted, and the guarantee weakens accordingly.
 
 There is deliberately **no survivor-selection step**. Selecting a subset by
 interval overlap allowed a lying server to choose which honest servers were
@@ -226,9 +235,12 @@ from it. Counting every server past the width bound removes that lever, and
 the median gives each server exactly one vote regardless of the precision it
 claims.
 
-The resulting guarantee: a **strict minority** of lying servers among the **counted** servers — those that passed the interval-width bound — can move the agreed offset only **within the range of values the honest counted servers reported**. If the width bound drops an honest server, the remaining honest servers may no longer be a majority of those counted, and the guarantee weakens accordingly.
-Within that set it cannot be pushed outside the honest range however extreme
-the lie.
+This guarantee is on **correctness**, not **availability**. A strict
+minority cannot move the offset outside the honest range, but a single
+lying server can still deny the round: dragging the median off the honest
+servers' own intervals fails corroboration, and no sample is produced. That
+failure is closed — never a wrong value — and is covered by staleness
+detection like any other missing round.
 
 #### Scenario: A near-zero radius cannot evict a precise server
 

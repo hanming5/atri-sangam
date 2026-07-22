@@ -63,7 +63,8 @@ CHANNEL_DOCS: Mapping[str, ChannelDoc] = {
     "ntp_time_offset": ChannelDoc(
         variable="ntp_time_offset — seconds",
         source="An SNTP exchange with one or more network time servers "
-               "(RFC 4330). With two or more, a Marzullo consensus of them.",
+               "(RFC 4330). With two or more, a median consensus corroborated "
+               "by a quorum.",
         description="Network time minus local time — a reference that does not "
                     "come from the sky. A GPS spoofer would also have to own "
                     "the network to move this.",
@@ -201,8 +202,11 @@ TERMS: tuple[tuple[str, str, str], ...] = (
      "The local oscillator's own drift model, used to predict what the clock "
      "should be doing without any external reference."),
     ("Marzullo", "Marzullo's algorithm",
-     "Picks the interval the largest number of sources agree on, so a "
-     "minority of lying servers is out-voted rather than averaged in."),
+     "Interval intersection: the region the largest number of sources agree "
+     "on. Retained in code as a public export, but no longer decides the "
+     "consensus offset — a lying server could shape which honest servers "
+     "were heard by choosing its own interval. The offset is now the "
+     "median of every source past a width bound, corroborated by a quorum."),
 )
 
 

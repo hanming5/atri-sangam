@@ -186,6 +186,20 @@ class TestAgree:
         assert set(result.counted) == {"a", "b"}
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
+    def test_an_infinite_offset_is_dropped(self):
+        # The specs promise to drop any source whose offset is not a number.
+        # NaN was already handled; infinity was not, and would have been
+        # returned as the agreed offset.
+        sources = [
+            self._src(0.0, 0.01, "a"),
+            self._src(0.0, 0.01, "b"),
+            self._src(float("inf"), 0.01, "inf-offset"),
+        ]
+        result = agree(sources, quorum=2, max_half_s=1.0)
+        assert result is not None
+        assert set(result.counted) == {"a", "b"}
+        assert result.offset == pytest.approx(0.0, abs=1e-12)
+
     def test_corroboration_includes_the_endpoints_exactly(self):
         # "Endpoints included" is a documented promise and the difference
         # between accepting and rejecting a round. The median here is exactly
