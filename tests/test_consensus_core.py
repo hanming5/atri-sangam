@@ -43,8 +43,9 @@ class TestAgree:
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
     def test_claimed_precision_does_not_buy_extra_weight(self):
-        # The liar is still a survivor -- it overlaps the region -- but
-        # being narrow earns it one vote, not a decisive one.
+        # The liar is counted in the median, but its own interval does not
+        # contain the result, so it does not back it -- being narrow earns
+        # it one vote, not a decisive one.
         sources = [
             self._src(0.0, 0.2, "honest-a"),
             self._src(0.0, 0.2, "honest-b"),
@@ -57,7 +58,7 @@ class TestAgree:
 
     def test_a_source_wider_than_the_bound_is_dropped(self):
         # A 5.0s half-width exceeds the 1.0s bound, so it never reaches
-        # marzullo and cannot bridge anything.
+        # the median and cannot bridge anything.
         sources = [
             self._src(0.0, 0.01, "honest-a"),
             self._src(0.0, 0.01, "honest-b"),
@@ -122,9 +123,12 @@ class TestAgree:
         assert agree(sources, quorum=2, max_half_s=1.0) is None
 
     def test_negative_and_nan_half_widths_are_dropped(self):
-        # Callers already filter these, but agree() must be total: NaN
-        # comparisons are always False, so an ungated NaN would reach
-        # marzullo and corrupt the sweep.
+        # Callers already filter these, but agree() must be total. The width
+        # gate is what keeps a source with an undefined uncertainty claim out
+        # of `kept` at all -- and the same gate's offset check is the only
+        # thing standing between a NaN and median(), which does not protect
+        # against it: median([0.0, float("nan"), 0.0]) silently returns nan
+        # rather than raising, so gating before the median is load-bearing.
         sources = [
             self._src(0.0, 0.01, "a"),
             self._src(0.0, 0.01, "b"),
@@ -134,23 +138,28 @@ class TestAgree:
         result = agree(sources, quorum=2, max_half_s=1.0)
         assert set(result.counted) == {"a", "b"}
 
-    def test_corroboration_counts_only_sources_that_contain_the_offset(self):
-        # Corroboration is what still rejects a bridging server: it is
-        # counted in the median, but its own interval must contain the
-        # result for it to vouch. Here two sources are far apart and the
-        # third bridges them; the median lands inside only the bridger.
+    def test_a_width_gated_source_cannot_corroborate(self):
+        # Corroboration counts only sources that passed the width gate. If a
+        # source the width bound rejected could still vouch, the bridging
+        # attack reopens through the widest, least trustworthy responders:
+        # here the staller bridges two honest servers 0.06s apart, and two
+        # 5.0s-wide sources would supply the backing it needs.
         sources = [
-            self._src(0.0, 0.01, "honest-a"),
-            self._src(0.3, 0.01, "honest-b"),
-            self._src(0.15, 0.5, "staller"),
+            self._src(0.000, 0.005, "honest-a"),
+            self._src(0.060, 0.005, "honest-b"),
+            self._src(0.030, 0.50, "staller"),
+            self._src(0.030, 5.0, "wide-1"),
+            self._src(0.030, 5.0, "wide-2"),
         ]
-        assert agree(sources, quorum=2, max_half_s=1.0) is None
+        assert agree(sources, quorum=3, max_half_s=1.0) is None
 
     def test_a_negative_half_width_cannot_skew_the_result(self):
-        # Source.interval is un-normalised; marzullo() normalises internally.
-        # A negative half-width would therefore be counted one way in the
-        # sweep and judged another way in survivor selection, giving three
-        # inconsistent views of one source. The lower bound prevents that.
+        # Source.interval is un-normalised: a negative half-width flips lo
+        # above hi, an interval nothing downstream repairs. There is no
+        # survivor selection to be inconsistent with any more -- the width
+        # gate simply drops it before it can reach the median, so a
+        # nonsensical half-width can neither skew the result nor pretend to
+        # back it.
         sources = [
             self._src(-0.07, 0.4, "a"),
             self._src(-0.25, 0.38, "b"),
@@ -162,8 +171,11 @@ class TestAgree:
         assert result.offset == pytest.approx(-0.07, abs=1e-9)
 
     def test_a_nan_offset_is_dropped(self):
-        # A NaN offset would reach marzullo() and poison the endpoint sort,
-        # shifting the agreed value while never appearing in survivors.
+        # A NaN offset must never reach median(): whether it corrupts the
+        # result is a matter of sort position, not a guarantee -- median()
+        # gives no NaN protection -- and even where it wouldn't move the
+        # value, an ungated NaN would still show up in `counted`,
+        # misreporting which servers were actually used.
         sources = [
             self._src(0.0, 0.01, "a"),
             self._src(0.0, 0.01, "b"),
@@ -174,15 +186,52 @@ class TestAgree:
         assert set(result.counted) == {"a", "b"}
         assert result.offset == pytest.approx(0.0, abs=1e-9)
 
+    def test_corroboration_includes_the_endpoints_exactly(self):
+        # "Endpoints included" is a documented promise and the difference
+        # between accepting and rejecting a round. The median here is exactly
+        # 0.010, which is honest-b's interval endpoint to the bit.
+        on_edge = [
+            self._src(0.000, 0.010, "honest-a"),
+            self._src(0.020, 0.010, "honest-b"),
+        ]
+        result = agree(on_edge, quorum=2, max_half_s=1.0)
+        assert result is not None
+        assert result.offset == pytest.approx(0.010, abs=1e-12)
+        assert set(result.backers) == {"honest-a", "honest-b"}
+
+    def test_corroboration_rejects_just_outside_the_endpoint(self):
+        # One ulp-scale step further apart and the median falls outside both
+        # intervals, so nobody vouches and the round must fail. Pins that the
+        # gate is a real boundary and not approximate.
+        just_outside = [
+            self._src(0.000, 0.005, "honest-a"),
+            self._src(0.011, 0.005, "honest-b"),
+            self._src(0.0055, 0.50, "staller"),
+        ]
+        assert agree(just_outside, quorum=3, max_half_s=1.0) is None
+
+    def test_no_sources_returns_none_rather_than_raising(self):
+        # agree() promises never to raise; median([]) would.
+        assert agree([], quorum=0, max_half_s=1.0) is None
+        assert agree([], quorum=2, max_half_s=1.0) is None
+
 
 class TestAgreeDocumentedResiduals:
-    """Pins what this design does NOT close, so it cannot drift silently.
+    """Pins the closed eviction attack and the Byzantine bound that remains.
 
-    See "What this closes, and what it does not" in
-    docs/superpowers/specs/2026-07-22-consensus-hardening-design.md.
+    The design doc's "survivor eviction" residual -- see "What this closes,
+    and what it does not" in
+    docs/superpowers/specs/2026-07-22-consensus-hardening-design.md -- is
+    closed by dropping survivor selection: with no narrower set chosen by
+    interval overlap, a liar can no longer evict a precise honest source
+    from the counted set (pinned below). What remains open, and is not a
+    defect, is the plain Byzantine bound: liars forming up to half of
+    ``counted`` can still move the median within the honest range, because
+    that is the limit of any median-based rule, not a gap this design left
+    unclosed.
     """
 
-    def test_half_the_survivors_lying_moves_the_median(self):
+    def test_half_the_counted_sources_lying_moves_the_median(self):
         # The Byzantine bound, not a defect. Two honest at 0.0 and two
         # liars at 0.2 claiming a 0.1 half-width: the median they
         # manufacture is 0.1, and every source's interval contains it,
@@ -290,6 +339,8 @@ class TestAgreeDocumentedResiduals:
         # The guarantee, swept: with liars a strict minority, the agreed
         # offset always lies within the range the honest servers themselves
         # reported. Deterministic seed so a failure is reproducible.
+        # This pins the median invariant only -- it stays green even with
+        # the corroboration gate deleted -- not corroboration itself.
         import random
 
         rng = random.Random(11)

@@ -110,7 +110,11 @@ class Agreement:
         counted: Labels of the sources that passed the width gate and entered
             the median. There is deliberately no narrower "survivor" set —
             selecting one by interval overlap let a lying server choose which
-            honest servers were heard.
+            honest servers were heard. A strict minority of ``counted`` lying
+            cannot move ``offset`` outside the range the honest members of
+            ``counted`` reported — but if the width gate itself dropped an
+            honest source, the honest members of ``counted`` may no longer be
+            a majority of it, and the guarantee weakens accordingly.
     """
 
     offset: float
@@ -131,7 +135,11 @@ def agree(
     2. **Median** *(combine, never rejects)* — the offset is the median of
        every kept source's own reported offset. The median is robust to a
        strict minority, so a lying server contributes exactly one value and
-       cannot move the result outside the range the honest servers reported.
+       cannot move the result outside the range the honest *kept* sources
+       reported. That guarantee is over the kept set, not every honest
+       source that answered: if the width bound drops an honest source, the
+       honest sources remaining in ``kept`` may no longer be a majority of
+       it, and the guarantee weakens accordingly.
     3. **Corroboration** *(gate)* — the median must lie inside at least
        ``quorum`` kept sources' own intervals, endpoints included. A server
        that bridges two honest servers is counted, but the value it
@@ -156,7 +164,7 @@ def agree(
         their own exception type.
     """
     kept = [s for s in sources if s.offset == s.offset and 0.0 <= s.half <= max_half_s]
-    if len(kept) < quorum:
+    if len(kept) < max(quorum, 1):
         return None
 
     offset = median([s.offset for s in kept])
