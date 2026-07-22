@@ -207,6 +207,11 @@ two honest servers that disagree. Raise it only if a legitimately slow path —
 a satellite or congested cellular backhaul — is silencing the channel, and
 know that raising it widens that reach proportionally.
 
+`--roughtime-max-radius-s` (default 10.0) bounds the server's *signed* RADI
+uncertainty. A server must clear **both** bounds, so raising
+`--roughtime-max-half-width-s` above 10 s does nothing on its own — a slow or
+unusually cautious server needs both raised.
+
 The monitor runs one thread per source/collector behind a single lock, derives
 holdover from the GPS time offset, and persists samples + alarms to a pluggable
 store. **NTP is opt-in:** pass `--ntp-server HOST` (repeat it) to enable the

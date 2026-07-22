@@ -22,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that is not finite and positive raises `ConfigError` at startup; with fewer
   than two servers the flag is accepted but has no effect, since it's only
   meaningful for the consensus collector.
+- **`--roughtime-max-radius-s`.** The Roughtime channel bounds a server twice:
+  its **signed** RADI uncertainty (10.0 s) and the **derived** interval
+  `radius_s + rtt / 2` (2.0 s). Only the second was reachable from the command
+  line, and a server must clear **both** — so raising
+  `--roughtime-max-half-width-s` above roughly 10 s accomplished nothing: a
+  server signing a 12 s radius was still dropped, with a WARNING naming a bound
+  the operator had no way to change. Both are now reachable, and they stay
+  independent: raising one never implicitly raises the other, because one
+  bounds what a server *signed for* and the other what the exchange
+  *produced*. There is no NTP counterpart because NTP has no signed radius.
 - **The daemon publishes channel state to the store.** Two new keyed tables,
   `channel_status` (the engine's own `ok`/`alarm`/`stale` verdict per channel,
   with last value, last timestamp and counts) and `channel_thresholds` (the
