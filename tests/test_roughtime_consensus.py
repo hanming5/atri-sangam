@@ -448,14 +448,26 @@ class TestFalseConsensusClosed:
         assert samples[CH_ROUGHTIME_TIME].value == pytest.approx(0.0, abs=1e-3)
 
     def test_a_successful_round_logs_which_servers_backed_it(self, caplog):
+        # "Which servers stood behind this value" is the question an operator
+        # asks when an offset looks wrong. The fixture deliberately makes
+        # backers a STRICT SUBSET of counted -- the liar's near-zero radius
+        # is counted in the median but its own tight interval does not
+        # contain the result, so it must not appear as a backer. A
+        # two-server fixture cannot detect this: there backers == counted,
+        # and the assertion passes even if the log reports counted twice.
         clients = [
-            FakeClient(offset_s=0.0, radius_s=0.01, server="rt-a"),
-            FakeClient(offset_s=0.0, radius_s=0.01, server="rt-b"),
+            FakeClient(offset_s=0.0, radius_s=0.2, rtt_s=0.002, server="rt-honest-a"),
+            FakeClient(offset_s=0.0, radius_s=0.2, rtt_s=0.002, server="rt-honest-b"),
+            FakeClient(offset_s=0.19, radius_s=0.0, rtt_s=0.002, server="rt-liar"),
         ]
         with caplog.at_level(logging.DEBUG):
-            MultiRoughtimeCollector(clients, time_func=lambda: 1000.0).collect()
-        assert any(
-            "rt-a" in r.getMessage() and "rt-b" in r.getMessage()
-            for r in caplog.records
-            if r.levelno == logging.DEBUG
-        )
+            MultiRoughtimeCollector(
+                clients, min_agreement=2, time_func=lambda: 1000.0
+            ).collect()
+        debug = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+        assert len(debug) == 1
+        message = debug[0]
+        backed_by, _, of_counted = message.partition(" of ")
+        assert "rt-liar" not in backed_by  # counted, but does not vouch
+        assert "rt-honest-a" in backed_by and "rt-honest-b" in backed_by
+        assert "rt-liar" in of_counted     # and it IS counted
