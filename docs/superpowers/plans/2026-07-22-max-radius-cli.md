@@ -360,10 +360,10 @@ In `openspec/specs/runner/spec.md`, the Roughtime requirement already describes
 
 ```markdown
 `--roughtime-max-radius-s` sets the upper bound on a server's **signed** RADI
-uncertainty (default 10.0 s). It is checked **before** the interval-width
-bound, so a server whose signed radius exceeds it is dropped however high
-`--roughtime-max-half-width-s` is set; raising the width bound alone has no
-effect above the radius bound. Servers dropped by either bound are logged at
+uncertainty (default 10.0 s). A server must pass **both** bounds, so raising
+`--roughtime-max-half-width-s` alone cannot admit a server whose signed radius
+exceeds `max_radius_s` — both must be raised. The radius check runs first, so
+it determines *which* WARNING an operator sees in the log. Servers dropped by either bound are logged at
 WARNING and are NOT counted as verification failures. A
 `--roughtime-max-radius-s` that is not a finite positive number SHALL raise
 `ConfigError`, with two or more servers configured.
@@ -382,14 +382,14 @@ omission.
 Add one scenario to that requirement:
 
 ```markdown
-#### Scenario: The radius bound gates before the width bound
+#### Scenario: A server must clear both bounds
 
 - **GIVEN** two honest Roughtime servers and one signing a 12 s radius
 - **AND** `--roughtime-max-half-width-s 20` with the radius bound left at its
   10 s default
 - **WHEN** a consensus round runs with quorum 2
-- **THEN** the 12 s server is still dropped, and `roughtime_consensus_spread`
-  is 0 s
+- **THEN** the 12 s server is still dropped, because it must clear both bounds,
+  and `roughtime_consensus_spread` is 0 s
 - **AND** adding `--roughtime-max-radius-s 15` counts it, giving a spread of
   0.5 s
 ```
@@ -401,9 +401,9 @@ example. Extend that passage:
 
 ```markdown
 `--roughtime-max-radius-s` (default 10.0) bounds the server's *signed* RADI
-uncertainty, and is checked **first** — so raising `--roughtime-max-half-width-s`
-above 10 s does nothing on its own. A slow or unusually cautious server needs
-both raised. The channel warns at startup if the width bound exceeds the radius
+uncertainty. A server must clear **both** bounds, so raising
+`--roughtime-max-half-width-s` above 10 s does nothing on its own — a slow or
+unusually cautious server needs both raised. The channel warns at startup if the width bound exceeds the radius
 bound, since that combination cannot take effect.
 ```
 
@@ -417,7 +417,7 @@ Under `## [Unreleased]` → `### Added`, beside the `max-half-width-s` entry:
 - **`--roughtime-max-radius-s`.** The Roughtime channel bounds a server twice:
   its **signed** RADI uncertainty (10.0 s) and the **derived** interval
   `radius_s + rtt / 2` (2.0 s). Only the second was reachable from the command
-  line, and the first is checked **first** — so raising
+  line, and a server must clear **both** — so raising
   `--roughtime-max-half-width-s` above roughly 10 s accomplished nothing: a
   server signing a 12 s radius was still dropped, with a WARNING naming a bound
   the operator had no way to change. Both are now reachable, and they stay
