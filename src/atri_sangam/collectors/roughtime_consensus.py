@@ -101,11 +101,15 @@ class MultiRoughtimeCollector:
             distinct from ``max_half_width_s``, which bounds the *derived*
             interval (``radius_s + rtt / 2``). At the documented defaults the
             width bound is tighter and subsumes it, so ``max_radius_s`` only
-            bites when an operator raises ``max_half_width_s`` above it. It is
-            checked *before* ``max_half_width_s`` in :meth:`collect`, so a
-            ``max_half_width_s`` raised above it has no effect — that
-            combination logs a WARNING at construction time rather than
-            raising, since it is useless, not invalid.
+            bites when an operator raises ``max_half_width_s`` above it. A
+            server must pass *both* gates, so raising ``max_half_width_s``
+            alone can never admit a server whose signed radius exceeds
+            ``max_radius_s`` — both must be raised. The radius gate runs
+            first in :meth:`collect`, which decides only *which* WARNING is
+            emitted for a server that fails both; that ordering is what an
+            operator reading logs will see, and is why a ``max_half_width_s``
+            raised above ``max_radius_s`` logs a WARNING at construction time
+            rather than raising — the combination is useless, not invalid.
         max_half_width_s: Upper bound on the derived interval half-width,
             ``radius_s + rtt / 2``. Dropped servers are logged at WARNING and
             NOT counted as verification failures — a wide interval is not a

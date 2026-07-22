@@ -176,10 +176,12 @@ def build_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         metavar="SECONDS",
         help="upper bound on a server's SIGNED RADI uncertainty (default 10.0). "
-        "Checked before the interval-width bound, so a server past it is dropped "
-        "however high --roughtime-max-half-width-s is set. Dropped servers are "
-        "logged at WARNING and are NOT counted as verification failures — a wide "
-        "claim is not a forged signature. Only meaningful with >= 2 servers.",
+        "A server must pass both this bound and --roughtime-max-half-width-s, so "
+        "raising the width bound alone cannot admit a server past this one — "
+        "both must be raised. This bound is checked first, so it determines "
+        "which WARNING is logged for a server that fails both. Dropped servers "
+        "are logged at WARNING and are NOT counted as verification failures — a "
+        "wide claim is not a forged signature. Only meaningful with >= 2 servers.",
     )
     p.add_argument(
         "--roughtime-poll-s", type=float, default=300.0,

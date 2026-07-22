@@ -519,6 +519,15 @@ class TestMaxRadiusBoundFromTheCli:
         assert any("max_radius_s" in r.getMessage() for r in warnings)
         # ERROR is reserved for cryptographic verification failure here.
         assert not any(r.levelno >= logging.ERROR for r in caplog.records)
+        # Pin the interpolated values too, not just the literal format-string
+        # text -- swapping the two %.1f arguments would still pass the
+        # assertions above. The message reads "...max_half_width_s 20.0s
+        # exceeds max_radius_s 10.0s...", so 20.0 must land before "exceeds"
+        # and 10.0 after it.
+        message = next(r.getMessage() for r in warnings if "max_radius_s" in r.getMessage())
+        before, _, after = message.partition("exceeds")
+        assert "20.0" in before
+        assert "10.0" in after
 
     def test_no_warning_when_the_bounds_are_consistent(self, caplog):
         clients = [
@@ -528,6 +537,23 @@ class TestMaxRadiusBoundFromTheCli:
         with caplog.at_level(logging.WARNING):
             MultiRoughtimeCollector(
                 clients, max_radius_s=15.0, max_half_width_s=2.0,
+                time_func=lambda: 1000.0,
+            )
+        assert caplog.records == []
+
+    def test_no_warning_when_the_bounds_are_equal(self, caplog):
+        # At equality the width bound still does work: a server can pass the
+        # radius gate and be rejected by the width gate -- with both at 5.0,
+        # radius 1.0 and rtt 10.0 gives half 6.0, radius-clean but too wide.
+        # So the condition must be strict `>`; `>=` would warn about a
+        # perfectly sensible configuration.
+        clients = [
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="a"),
+            FakeClient(offset_s=0.0, radius_s=0.01, rtt_s=0.002, server="b"),
+        ]
+        with caplog.at_level(logging.WARNING):
+            MultiRoughtimeCollector(
+                clients, max_radius_s=5.0, max_half_width_s=5.0,
                 time_func=lambda: 1000.0,
             )
         assert caplog.records == []
