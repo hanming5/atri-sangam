@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`--no-index` on `atri-sangam-export-demo`.** The exporter always wrote an
+  `index.html` listing the four replays. mambakkam.net now renders that landing
+  page from its own source at the same path, so a publish run replaced it — the
+  site's page survived only until the next export. The flag skips it; the four
+  replay pages and the shared `plotly.min.js` are unaffected, and an
+  `index.html` already present is left untouched. Default behaviour is
+  unchanged, so a standalone `--out <dir>` export is still self-contained.
+
 ## [0.1.8] — 2026-07-22
 
 ### Added

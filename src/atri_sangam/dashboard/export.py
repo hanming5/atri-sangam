@@ -480,7 +480,7 @@ def _copy_plotly_runtime(out) -> None:
     shutil.copyfile(source, Path(out) / "plotly.min.js")
 
 
-def export_demo(out_dir, base_url=None) -> list:
+def export_demo(out_dir, base_url=None, index=True) -> list:
     """Render every scenario to standalone HTML in ``out_dir``.
 
     Args:
@@ -488,10 +488,15 @@ def export_demo(out_dir, base_url=None) -> list:
         base_url: Site origin. Given, the pages carry Open Graph metadata and
             the social card is copied beside them; omitted, the output is
             host-neutral and identical to what it was before.
+        index: Write the landing page listing the four replays. Pass ``False``
+            when the destination site owns that page itself — mambakkam.net
+            renders it from its own source, and an exported ``index.html``
+            lands on the same path and silently replaces it.
 
     Returns:
         The written page paths. ``plotly.min.js`` is written beside them once,
-        shared by all pages.
+        shared by all pages. ``index.html`` is last, and absent when
+        ``index`` is false.
     """
     from pathlib import Path
 
@@ -521,6 +526,9 @@ def export_demo(out_dir, base_url=None) -> list:
             written.append(page)
         finally:
             store.close()
+
+    if not index:
+        return written
 
     terms_rows = "".join(
         f"<tr><td><strong>{_html.escape(term)}</strong></td>"
@@ -587,7 +595,11 @@ def main(argv=None) -> int:
         "--base-url", default=None,
         help="site origin (e.g. https://mambakkam.net); enables Open Graph tags",
     )
+    parser.add_argument(
+        "--no-index", action="store_true",
+        help="skip index.html, for sites that render their own landing page",
+    )
     args = parser.parse_args(argv)
-    for path in export_demo(args.out, args.base_url):
+    for path in export_demo(args.out, args.base_url, index=not args.no_index):
         print(path)
     return 0

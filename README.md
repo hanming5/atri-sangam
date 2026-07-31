@@ -283,6 +283,10 @@ one page per simulator scenario, sharing a single self-hosted `plotly.min.js`,
 with no server. Hover, zoom and the shared crosshair all work from the static
 files; only live polling is absent, which a finished replay never needed.
 
+An `index.html` listing the replays is written alongside them. Pass
+`--no-index` when the destination site renders its own landing page at that
+path — mambakkam.net does, and an exported index would replace it.
+
 The demo replay adds honest NTP and Roughtime references so the consensus band
 has something to bound: a hairline on a clean run, fanning open under a spoof.
 Every page states that it is a recorded replay of simulated data.
