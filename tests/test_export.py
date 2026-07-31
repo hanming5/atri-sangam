@@ -103,6 +103,39 @@ class TestExportDemo:
         assert len(names) == len(SCENARIOS) + 1
         assert (tmp_path / "plotly.min.js").exists(), "one shared runtime"
 
+    def test_no_index_skips_the_landing_page_and_keeps_the_replays(self, tmp_path):
+        """A destination site may render the landing page itself.
+
+        mambakkam.net does, at the same path this would write, so exporting
+        index.html there replaces the site's own page.
+        """
+        from atri_sangam.dashboard.export import SCENARIOS, export_demo
+
+        written = export_demo(tmp_path, index=False)
+        names = {p.name for p in written}
+        assert "index.html" not in names
+        assert not (tmp_path / "index.html").exists()
+        assert len(names) == len(SCENARIOS)
+        assert (tmp_path / "plotly.min.js").exists(), "runtime is still shared"
+
+    def test_no_index_leaves_an_index_already_there_untouched(self, tmp_path):
+        """Re-exporting must not disturb a landing page the site owns."""
+        from atri_sangam.dashboard.export import export_demo
+
+        theirs = tmp_path / "index.html"
+        theirs.write_text("the site's own page", encoding="utf-8")
+
+        export_demo(tmp_path, index=False)
+
+        assert theirs.read_text(encoding="utf-8") == "the site's own page"
+
+    def test_cli_no_index_flag(self, tmp_path):
+        from atri_sangam.dashboard.export import main
+
+        assert main(["--out", str(tmp_path), "--no-index"]) == 0
+        assert not (tmp_path / "index.html").exists()
+        assert (tmp_path / "clean.html").exists()
+
     def test_pages_reference_the_shared_runtime_not_a_cdn(self, tmp_path):
         from atri_sangam.dashboard.export import export_demo
 
