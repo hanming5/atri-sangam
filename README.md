@@ -287,6 +287,12 @@ An `index.html` listing the replays is written alongside them. Pass
 `--no-index` when the destination site renders its own landing page at that
 path — mambakkam.net does, and an exported index would replace it.
 
+`--json` writes `<scenario>.json` instead of HTML, for a site that draws the
+replay itself: the series, the thresholds the daemon actually applied, each
+channel's documentation and the detector rules, so the site states no number of
+its own. Sample times are seconds before the end of the replay. This mode needs
+no charting library and so runs without the `[dashboard]` extra.
+
 The demo replay adds honest NTP and Roughtime references so the consensus band
 has something to bound: a hairline on a clean run, fanning open under a spoof.
 Every page states that it is a recorded replay of simulated data.
