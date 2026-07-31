@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`--json` on `atri-sangam-export-demo`.** Writes `<scenario>.json` instead of
+  HTML: the series, the thresholds the daemon actually applied, each channel's
+  documentation and the detector rules. A site drawing the replay itself then
+  states no number of its own — the alternative, hand-drawn traces with a
+  declared axis meaning, would have made the pages' existing claim that the
+  dotted bands are the applied thresholds false. Sample times are seconds
+  before the end of the replay, so a finished replay carries no absolute time
+  and re-exports stay stable. Needs no charting library, and a test asserts that
+  by running the export with `plotly` and `dash` import-blocked.
+
 - **`--no-index` on `atri-sangam-export-demo`.** The exporter always wrote an
   `index.html` listing the four replays. mambakkam.net now renders that landing
   page from its own source at the same path, so a publish run replaced it — the

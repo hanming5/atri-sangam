@@ -480,6 +480,161 @@ def _copy_plotly_runtime(out) -> None:
     shutil.copyfile(source, Path(out) / "plotly.min.js")
 
 
+def _rel(now: float, timestamp: float) -> float:
+    """Seconds before the replay's end, to millisecond precision.
+
+    A finished replay has no meaningful absolute time, and relative time is what
+    a reader is shown (``T−60s``). It also keeps re-exports byte-stable, so
+    republishing a demo does not churn the diff with new epoch stamps.
+    """
+    return round(now - timestamp, 3)
+
+
+def _num(value):
+    """A measurement at the precision anything downstream can actually use.
+
+    Full double repr costs about ten characters a sample — ``5.655473012931809``
+    where a chart plots six pixels and a tooltip prints two decimals. Six
+    decimal places is far past either, and past the simulator's own noise, while
+    roughly halving the file.
+    """
+    return None if value is None else round(value, 6)
+
+
+def demo_json(scenario: str) -> dict:
+    """One scenario's replay as plain data.
+
+    Everything a viewer needs to draw the replay and justify what it drew: the
+    series, the thresholds the daemon actually applied, each channel's
+    documentation, and the detector rules. A site rendering from this file
+    states no number of its own.
+
+    Imports nothing from Plotly. ``figures`` is deliberately free of it, so the
+    data export works without the ``[dashboard]`` extra installed — only the
+    HTML export needs a charting library.
+
+    Args:
+        scenario: One of :data:`SCENARIOS`.
+
+    Returns:
+        A JSON-serialisable dict. Sample times are seconds before the end, in
+        chronological order, so ``t`` descends to zero.
+    """
+    from .app import INDEPENDENT_TIME_CHANNELS
+    from .figures import consensus_envelope, last_agreement, worst_status
+
+    store, meta = build_demo_store(scenario)
+    try:
+        statuses = store.channel_statuses()
+        bands = {t.channel: t for t in store.channel_thresholds()}
+        series = {s.channel: store.samples(s.channel) for s in statuses}
+
+        envelope = consensus_envelope(
+            {ch: series.get(ch, []) for ch in INDEPENDENT_TIME_CHANNELS}
+        )
+        gps = series.get(CH_GPS_TIME, [])
+        gps_band = bands.get(CH_GPS_TIME)
+        agreed_at = last_agreement(
+            gps, envelope, gps_band.cusum_k if gps_band else 0.0
+        )
+
+        channels = []
+        for status in statuses:
+            band = bands.get(status.channel)
+            doc = doc_for(status.channel)
+            channels.append({
+                "name": status.channel,
+                "status": status.status.value,
+                # The step rule is abs(value - target) > threshold, so the band
+                # is the target plus and minus it. Carried rather than assumed
+                # symmetric about zero: the target is not always zero.
+                "target": _num(band.step_target) if band else None,
+                "thresholds": None if band is None else {
+                    "upper": _num(band.step_target + band.step_threshold),
+                    "lower": _num(band.step_target - band.step_threshold),
+                },
+                "maxSampleAgeS": band.max_sample_age_s if band else None,
+                "doc": {
+                    "variable": doc.variable,
+                    "source": doc.source,
+                    "description": doc.description,
+                    "formula": doc.formula,
+                },
+                "samples": [
+                    [_rel(meta.now, s.timestamp), _num(s.value)]
+                    for s in series.get(status.channel, [])
+                ],
+            })
+
+        spans = [c["samples"][0][0] for c in channels if c["samples"]]
+        return {
+            "scenario": scenario,
+            "caption": _CAPTIONS[scenario],
+            "status": worst_status(statuses),
+            # None when GPS never agreed with the assembly in this replay,
+            # which is a real outcome and not a missing value.
+            "lastAgreedS": (
+                None if agreed_at is None else max(0.0, _rel(meta.now, agreed_at))
+            ),
+            "windowS": round(max(spans)) if spans else 0,
+            "channels": channels,
+            "consensus": {
+                "band": [
+                    [_rel(meta.now, t), _num(lo), _num(hi)]
+                    for t, lo, hi in zip(
+                        envelope.timestamps, envelope.low, envelope.high
+                    )
+                ],
+                "median": [
+                    [_rel(meta.now, t), _num(m)]
+                    for t, m in zip(envelope.timestamps, envelope.median)
+                ],
+                "gps": [[_rel(meta.now, s.timestamp), _num(s.value)] for s in gps],
+            },
+            "detectors": [
+                {"name": name, "rule": rule, "source": src}
+                for name, rule, src in DETECTOR_DOCS
+            ],
+        }
+    finally:
+        store.close()
+
+
+def export_demo_json(out_dir) -> list:
+    """Write ``<scenario>.json`` for every scenario in ``out_dir``.
+
+    The data half of the demo export, for a site that draws the replay itself.
+    No ``plotly.min.js``, no social card and no landing page — a site taking
+    this route renders all three from its own source.
+
+    Args:
+        out_dir: Destination directory, created if absent.
+
+    Returns:
+        The written paths.
+    """
+    import json
+    from pathlib import Path
+
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+
+    written = []
+    for scenario in SCENARIOS:
+        path = out / f"{scenario.replace('_', '-')}.json"
+        path.write_text(
+            json.dumps(
+                demo_json(scenario),
+                separators=(",", ":"),
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        written.append(path)
+    return written
+
+
 def export_demo(out_dir, base_url=None, index=True) -> list:
     """Render every scenario to standalone HTML in ``out_dir``.
 
@@ -599,7 +754,16 @@ def main(argv=None) -> int:
         "--no-index", action="store_true",
         help="skip index.html, for sites that render their own landing page",
     )
+    parser.add_argument(
+        "--json", action="store_true",
+        help="write <scenario>.json instead of HTML, for a site that draws the "
+             "replay itself",
+    )
     args = parser.parse_args(argv)
-    for path in export_demo(args.out, args.base_url, index=not args.no_index):
+    if args.json:
+        paths = export_demo_json(args.out)
+    else:
+        paths = export_demo(args.out, args.base_url, index=not args.no_index)
+    for path in paths:
         print(path)
     return 0
